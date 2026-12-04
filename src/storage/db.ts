@@ -1,5 +1,6 @@
 // IndexedDB 存储层
 import { openDB, type IDBPDatabase } from 'idb';
+import { ENGINE_VERSION, isNewerEngine, newerEngineMessage } from '../config/version';
 import { cloneSnapshotWithSharing } from '../utils/snapshotSharing';
 import { mapStorageBatch } from './mapStorageBatch';
 import { encodeStorageValue, decodeStorageValue, type StorageEncoding } from './storageCodec';
@@ -720,6 +721,8 @@ export interface CompactSaveRecord {
   name: string;
   timestamp: number;
   schemaVersion: number;
+  /** 玩法数据版本（见 config/version.ts 的 ENGINE_VERSION）；旧存档没有这个字段。 */
+  engineVersion?: number;
   round: number;
   gameState: GameState;
   worldId: string;
@@ -754,6 +757,7 @@ export async function loadSaveWithMigration(saveId: string): Promise<GameSave | 
   const db = await getDB();
   let record = await db.get(SAVES_STORE, saveId);
   if (!record) return null;
+  if (isNewerEngine(record.engineVersion)) throw new Error(newerEngineMessage(record.engineVersion));
   const schemaVersion = record.schemaVersion ?? 0;
   if (schemaVersion !== SAVE_SCHEMA_VERSION && schemaVersion !== SAVE_SCHEMA_VERSION - 1) return null;
   if ('messages' in record) return null;
@@ -857,6 +861,7 @@ export async function saveGameIncremental(
     const fullHead: CompactSaveRecord = {
       ...encodedHead,
       schemaVersion: SAVE_SCHEMA_VERSION,
+      engineVersion: ENGINE_VERSION,
       messageCount: await messageStore.index('saveId').count(saveId),
       lastMessageSeq: last?.value.seq ?? -1,
     };
@@ -1028,7 +1033,7 @@ const PREVIOUS_SAVE_EXPORT_VERSION = '1.0';
 
 /** 导出存档为 JSON Blob（不包含 API 配置，API 是应用级设置）
  *  注意：导出全量消息，不走 loadGame 的 200 条限制
- *  事件包：导出全局已启用的事件包完整内容（排重用）。
+ *  事件包：导出本存档世界可用（全局或绑定本世界）且已启用的事件包完整内容及其依赖闭包（排重用）。
  */
 export async function exportSave(saveId: string): Promise<Blob> {
   const record = await loadGame(saveId);
@@ -1040,10 +1045,15 @@ export async function exportSave(saveId: string): Promise<Blob> {
 export async function exportSaveCapture(capture: GameSave): Promise<Blob> {
   const record = structuredClone(capture);
 
-  // 收集全局已启用的事件包完整内容（供导入时排重恢复）
+  // 收集本存档世界会用到的已启用事件包完整内容（供导入时排重恢复）。
+  // 与运行时 selectRuntimePacksForWorld 同口径：只带全局包和绑定本世界的包，
+  // 其他世界的包（如未游玩世界的内置事件包）不属于这份存档，带上只会在别的设备上制造无关冲突。
   const { allWebEvents } = await import('../modules/eventDb');
+  const saveWorldId = record.worldId || 'default';
   const availableEvents = await allWebEvents(), byId = new Map(availableEvents.map(event => [event.id, event]));
-  const selectedEvents = new Map(availableEvents.filter(event => event.enabled).map(event => [event.id, event]));
+  const selectedEvents = new Map(availableEvents
+    .filter(event => event.enabled && (!event.manifest.worldId || event.manifest.worldId === saveWorldId))
+    .map(event => [event.id, event]));
   // Disabled dependencies still belong to the backup's content closure.
   const visitEvent = (id: string, visiting = new Set<string>()) => {
     if (visiting.has(id)) return;
@@ -1058,9 +1068,12 @@ export async function exportSaveCapture(capture: GameSave): Promise<Blob> {
   const exportData = {
     type: SAVE_EXPORT_TYPE,
     version: SAVE_EXPORT_VERSION,
+    // 外壳格式仍是 2.0；玩法数据版本单独标注，旧客户端不认识这个字段时照常导入，新版本据此拒绝读更新的存档。
+    engineVersion: ENGINE_VERSION,
     exportedAt: Date.now(),
     save: {
       ...record,
+      engineVersion: ENGINE_VERSION,
       memoryRuntime: record.memoryRuntime ? slimMemoryRuntimeForSave(record.memoryRuntime) : undefined,
       directorDefinitions: await (await import('../director/dependencies')).collectDirectorDependencies(record),
       lifecycle: record.lifecycle === 'ended' ? 'ended' : 'active',
@@ -1130,6 +1143,8 @@ async function performSaveImport(rawData: any): Promise<SaveMeta> {
   if (exportVersion !== SAVE_EXPORT_VERSION && exportVersion !== PREVIOUS_SAVE_EXPORT_VERSION) {
     throw new Error(`不支持的导出存档版本 ${exportVersion || '(missing)'}；当前仅支持 ${SAVE_EXPORT_VERSION} 与直接上一代 ${PREVIOUS_SAVE_EXPORT_VERSION}`);
   }
+  const engineVersion = rawData.engineVersion ?? rawData.save.engineVersion;
+  if (isNewerEngine(engineVersion)) throw new Error(newerEngineMessage(engineVersion));
 
   const save = rawData.save;
   if (!save.messages && !save.gameState) {
