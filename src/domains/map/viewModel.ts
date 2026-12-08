@@ -26,6 +26,10 @@ export interface MapLocationView {
   location: MapLocation;
   status: MapLocationStatus;
   region?: MapRegion;
+  /** 局部小地点的父大地点名。 */
+  parentName?: string;
+  /** 大地图地点下已知的局部小地点数量。 */
+  childCount: number;
   people: Array<{ id: string; name: string; role: string }>;
   quests: string[];
   markets: Array<{ id: string; name: string }>;
@@ -56,6 +60,8 @@ export interface MapViewModel {
   mode: 'play' | 'atlas';
   title: string;
   current?: MapLocationView;
+  /** 当前位置在大舆图上的锚点（若主角身处局部小地点，则指向其父大地点）。 */
+  macroCurrent?: MapLocationView;
   locations: MapLocationView[];
   routes: MapRouteView[];
   regions: MapRegionView[];
@@ -164,9 +170,16 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
     }
   }
 
+  const locationById = new Map(locations.map(location => [location.id, location] as const));
+  const childCounts = new Map<string, number>();
+  for (const location of locations) {
+    if (!location.parentId || !known(location.id)) continue;
+    childCounts.set(location.parentId, (childCounts.get(location.parentId) ?? 0) + 1);
+  }
   const ownedHoldings = new Set(Object.keys(state?.economy?.holdings ?? {}));
   const viewOf = (location: MapLocation): MapLocationView => {
-    const region = regionOf(map, location);
+    const parent = location.parentId ? locationById.get(location.parentId) : undefined;
+    const region = regionOf(map, location) ?? (parent ? regionOf(map, parent) : undefined);
     const status: MapLocationStatus = runtime?.current === location.id ? 'current'
       : visited.has(location.id) ? 'visited' : known(location.id) ? 'known' : 'unknown';
     const links = location.links ?? {};
@@ -174,6 +187,8 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
     const keywordMarkets = (economy?.markets ?? []).filter(market => market.locations.some(keyword => keyword && location.name.includes(keyword))).map(market => market.id);
     return {
       location, status, ...(region ? { region } : {}),
+      ...(parent ? { parentName: parent.name } : {}),
+      childCount: childCounts.get(location.id) ?? 0,
       people: people.get(location.id) ?? [],
       quests: quests.get(location.id) ?? [],
       markets: [...new Set([...(links.markets ?? []), ...keywordMarkets])].filter(id => !economy || marketNames.has(id)).map(id => ({ id, name: marketNames.get(id) ?? id })),
@@ -199,12 +214,16 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
     known: atlas || views.some(view => view.status !== 'unknown' && view.region?.id === region.id),
   }));
   const current = views.find(view => view.status === 'current');
+  const macroCurrent = current?.location.parentId
+    ? views.find(view => view.location.id === current.location.parentId) ?? current
+    : current;
   return {
     config: map,
     theme: config.theme,
     mode: atlas ? 'atlas' : 'play',
     title: map.title || world?.name || '世界舆图',
     ...(current ? { current } : {}),
+    ...(macroCurrent ? { macroCurrent } : {}),
     locations: views,
     routes,
     regions,

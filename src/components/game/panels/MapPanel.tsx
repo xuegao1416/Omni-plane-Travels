@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight, BedDouble, Compass, Footprints, Hourglass, MapPin, Mountain, Pickaxe, ScrollText, ShieldAlert, Sparkles, Store, Swords, Users, Zap,
+  ArrowRight, BedDouble, Compass, Footprints, GitBranch, Hourglass, MapPin, Mountain, Pickaxe, ScrollText, ShieldAlert, Sparkles, Store, Swords, Users, Zap,
 } from 'lucide-react';
 import type { GameState } from '../../../schema/variables';
 import type { WorldDef } from '../../../data/worlds-schema';
@@ -40,10 +40,13 @@ function Chips({ item }: { item: MapLocationView }) {
 export default function MapPanel({ world, gameState, readOnly, onTravel, onRest, onGather }: MapPanelProps) {
   const view = useMemo(() => buildMapViewModel(world, gameState), [world, gameState]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [localParentId, setLocalParentId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const current = view?.current;
   useEffect(() => { if (selected && selected === current?.location.id) setSelected(null); }, [current?.location.id, selected]);
   const target = selected ? view?.locations.find(item => item.location.id === selected) : undefined;
+  const currentLocalParentId = current?.location.parentId ?? (current && current.childCount > 0 ? current.location.id : null);
+  const targetLocalParentId = target?.location.parentId ?? (target && target.childCount > 0 ? target.location.id : null);
   const plan = useMemo(() => (target && current && target.location.id !== current.location.id && target.status !== 'unknown' ? planMapTravel(world, gameState, target.location.id) : null), [target, current, world, gameState]);
   const exits = useMemo(() => {
     const config = mapModuleConfigFor(world);
@@ -72,12 +75,18 @@ export default function MapPanel({ world, gameState, readOnly, onTravel, onRest,
   return (
     <div className={`map-dossier map-dossier--${view.theme}`}>
       <div className="map-dossier__stage">
-        <MapView view={view} selectedId={selected} onSelect={setSelected} plan={plan?.ok ? plan.nodes : undefined} />
+        <MapView view={view} selectedId={selected} onSelect={setSelected} plan={plan?.ok ? plan.nodes : undefined} localParentId={localParentId} onLocalParentChange={setLocalParentId} />
       </div>
       <aside className="map-dossier__info" aria-label="位置与路线">
         {current && (
           <section className="map-dossier__card map-dossier__here">
-            <span className="map-dossier__kicker"><MapPin size={12} aria-hidden="true" />当前位置{current.region ? ` · ${current.region.name}` : ''}{current.region && current.region.terrain !== 'sea' ? ` · ${TERRAIN_LABELS[current.region.terrain]}` : ''}</span>
+            <span className="map-dossier__kicker">
+              <MapPin size={12} aria-hidden="true" />
+              当前位置
+              {current.parentName ? ` · ${current.parentName}` : ''}
+              {current.region ? ` · ${current.region.name}` : ''}
+              {current.region && current.region.terrain !== 'sea' ? ` · ${TERRAIN_LABELS[current.region.terrain]}` : ''}
+            </span>
             <h3>{current.location.name}<small>{LOCATION_KIND_LABELS[current.location.kind]}</small></h3>
             {placeText && placeText !== current.location.name && !placeText.endsWith(current.location.name) && <p className="map-dossier__sub">正文里的位置：{placeText}</p>}
             {current.location.description && <p className="map-dossier__desc">{current.location.description}</p>}
@@ -89,10 +98,15 @@ export default function MapPanel({ world, gameState, readOnly, onTravel, onRest,
                 {current.effects.map(effect => <li key={effect}><Sparkles size={12} aria-hidden="true" />{effect}</li>)}
               </ul>
             )}
-            {!readOnly && (current.location.services?.includes('rest') || (current.gather.length > 0 && onGather)) && (
+            {(currentLocalParentId || (!readOnly && (current.location.services?.includes('rest') || (current.gather.length > 0 && onGather)))) && (
               <div className="map-dossier__actions">
-                {current.location.services?.includes('rest') && onRest && <button type="button" className="btn-secondary btn-sm map-dossier__btn" onClick={rest}><BedDouble size={14} aria-hidden="true" />休整 8 小时{current.location.restPrice ? `（${current.location.restPrice}）` : ''}</button>}
-                {onGather && current.gather.map(gather => <button type="button" key={gather.id} className="btn-secondary btn-sm map-dossier__btn" onClick={() => onGather(gather.id)}><Pickaxe size={14} aria-hidden="true" />采集{gather.name}</button>)}
+                {currentLocalParentId && (
+                  <button type="button" className="btn-secondary btn-sm map-dossier__btn" onClick={() => setLocalParentId(localParentId === currentLocalParentId ? null : currentLocalParentId)}>
+                    <GitBranch size={14} aria-hidden="true" />{localParentId === currentLocalParentId ? '返回大舆图' : '查看局部小图'}
+                  </button>
+                )}
+                {!readOnly && current.location.services?.includes('rest') && onRest && <button type="button" className="btn-secondary btn-sm map-dossier__btn" onClick={rest}><BedDouble size={14} aria-hidden="true" />休整 8 小时{current.location.restPrice ? `（${current.location.restPrice}）` : ''}</button>}
+                {!readOnly && onGather && current.gather.map(gather => <button type="button" key={gather.id} className="btn-secondary btn-sm map-dossier__btn" onClick={() => onGather(gather.id)}><Pickaxe size={14} aria-hidden="true" />采集{gather.name}</button>)}
               </div>
             )}
           </section>
@@ -100,10 +114,17 @@ export default function MapPanel({ world, gameState, readOnly, onTravel, onRest,
 
         {target && target.location.id !== current?.location.id ? (
           <section className="map-dossier__card map-dossier__target" aria-live="polite">
-            <span className="map-dossier__kicker"><Compass size={12} aria-hidden="true" />{target.status === 'visited' ? '到过的地方' : '已知的地方'}{target.region ? ` · ${target.region.name}` : ''}</span>
+            <span className="map-dossier__kicker"><Compass size={12} aria-hidden="true" />{target.status === 'visited' ? '到过的地方' : '已知的地方'}{target.parentName ? ` · ${target.parentName}` : ''}{target.region ? ` · ${target.region.name}` : ''}</span>
             <h3>{target.location.name}<small>{LOCATION_KIND_LABELS[target.location.kind]}</small></h3>
             {target.location.description && <p className="map-dossier__desc">{target.location.description}</p>}
             <Chips item={target} />
+            {targetLocalParentId && (
+              <div className="map-dossier__actions">
+                <button type="button" className="btn-secondary btn-sm map-dossier__btn" onClick={() => setLocalParentId(targetLocalParentId)}>
+                  <GitBranch size={14} aria-hidden="true" />查看{target.parentName ?? target.location.name}局部小图
+                </button>
+              </div>
+            )}
             {target.people.length > 0 && <p className="map-dossier__sub"><Users size={12} aria-hidden="true" /> {target.people.map(person => person.name).join('、')}</p>}
             {plan && (
               <div className="map-dossier__plan">

@@ -3,6 +3,7 @@
  * “本地资产”页和工坊的发布表单共用这里的分类与转换规则。
  */
 import { STORAGE_KEYS } from '../config/storageKeys';
+import { withBuiltinUpdates } from '../data/worldLoader';
 import type { WorldDef } from '../data/worlds-schema';
 import { listCustomGameplayModules } from '../custom-modules/storage';
 import { allWebEvents, type WebEventRecord } from '../modules/eventDb';
@@ -75,6 +76,7 @@ async function eventRecordData(record: WebEventRecord): Promise<Record<string, u
 /** 本地资产 → 发布用的 JSON。 */
 export async function portableAssetData(type: PublicWorkshopType, raw: unknown): Promise<unknown> {
   const source = raw as Record<string, any>;
+  if (type === 'world_package') return withBuiltinUpdates(raw as WorldDef);
   if (type === 'event_pack') return eventRecordData(raw as WebEventRecord);
   if (type === 'workflow_pack') {
     const workflow = (raw as WebEventRecord).files['schema/workflow.json'];

@@ -268,9 +268,10 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
     return () => { alive = false; window.clearTimeout(handle); };
   }, [config, compact]);
 
-  const visible = useMemo(() => view.locations.filter(item => item.status !== 'unknown'), [view.locations]);
-  const byId = useMemo(() => new Map(view.locations.map(item => [item.location.id, item] as const)), [view.locations]);
-  const knownRoutes = useMemo(() => view.routes.filter(item => item.known && byId.get(item.route.from)?.status !== 'unknown' && byId.get(item.route.to)?.status !== 'unknown'), [view.routes, byId]);
+  const visible = useMemo(() => view.locations.filter(item => item.status !== 'unknown' && !item.location.parentId), [view.locations]);
+  const allById = useMemo(() => new Map(view.locations.map(item => [item.location.id, item] as const)), [view.locations]);
+  const byId = useMemo(() => new Map(visible.map(item => [item.location.id, item] as const)), [visible]);
+  const knownRoutes = useMemo(() => view.routes.filter(item => item.known && byId.has(item.route.from) && byId.has(item.route.to)), [view.routes, byId]);
   const routeSegments = useMemo(() => knownRoutes.flatMap(({ route }) => {
     const a = byId.get(route.from)!.location;
     const b = byId.get(route.to)!.location;
@@ -487,17 +488,27 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
   const k = fit * zoom;
   const markerScale = Math.min(3.2, Math.max(0.55, Math.pow(1.1 / k, 0.72))) * (compact ? 0.85 : 1) * (theme === 'ancient' ? 1.22 : 1.08);
   const labelScale = Math.min(3.4, Math.max(0.5, Math.pow(1.1 / k, 0.88)));
-  const forced = useMemo(() => new Set([selectedId, hover, ...(plan ?? [])].filter(Boolean) as string[]), [selectedId, hover, plan]);
+  const macroPlan = useMemo(() => {
+    if (!plan?.length) return undefined;
+    const out: string[] = [];
+    for (const id of plan) {
+      const resolved = allById.get(id)?.location.parentId ?? id;
+      if (out[out.length - 1] !== resolved) out.push(resolved);
+    }
+    return out;
+  }, [plan, allById]);
+  const macroSelectedId = selectedId ? (allById.get(selectedId)?.location.parentId ?? selectedId) : null;
+  const forced = useMemo(() => new Set([macroSelectedId, hover, ...(macroPlan ?? [])].filter(Boolean) as string[]), [macroSelectedId, hover, macroPlan]);
   const regionAccents = useMemo(() => new Map(view.regions.map(item => [item.region.id, item.accent] as const)), [view.regions]);
   const labels = useMemo(() => placeLabels(visible, theme, markerScale, labelScale, forced, compact), [visible, theme, markerScale, labelScale, forced, compact]);
   const planPairs = useMemo(() => {
     const pairs = new Set<string>();
-    for (let index = 1; index < (plan?.length ?? 0); index++) pairs.add([plan![index - 1], plan![index]].sort().join('|'));
+    for (let index = 1; index < (macroPlan?.length ?? 0); index++) pairs.add([macroPlan![index - 1], macroPlan![index]].sort().join('|'));
     return pairs;
-  }, [plan]);
+  }, [macroPlan]);
   const fog = view.mode === 'play' && config.fog !== false && !edit;
   const authoredRoads = useMemo(() => hasFeatures(config, 'road') || hasFeatures(config, 'rail'), [config]);
-  const current = view.current?.location;
+  const current = (view.macroCurrent ?? view.current)?.location;
 
   const routeLayer: ReactNode = knownRoutes.map(({ route, walked }) => {
     const a = byId.get(route.from)!.location;
@@ -532,7 +543,7 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
 
   const markerLayer: ReactNode = visible.map(item => {
     const { location } = item;
-    const isSelected = selectedId === location.id;
+    const isSelected = macroSelectedId === location.id;
     const isHover = hover === location.id;
     const scale = markerScale * (isHover ? 1.12 : 1) * (location.kind === 'capital' ? 1.08 : 1);
     return (
@@ -554,6 +565,12 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
         {item.people.length > 0 && !compact && (
           <g transform={`translate(${-11 * markerScale},${-14 * markerScale}) scale(${markerScale})`} className="map2d-people">
             <circle r={4.4} /><text y={2.2} textAnchor="middle">{Math.min(9, item.people.length)}</text>
+          </g>
+        )}
+        {item.childCount > 0 && !compact && (
+          <g transform={`translate(${12 * markerScale},${9 * markerScale}) scale(${markerScale})`} className="map2d-subcount" pointerEvents="none">
+            <rect x={-7.5} y={-5} width={15} height={10} rx={5} />
+            <text y={2.4} textAnchor="middle">{Math.min(9, item.childCount)}</text>
           </g>
         )}
       </g>
@@ -631,7 +648,7 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
           <g className="map2d-labels" pointerEvents="none">
             {labels.map(label => (
               <text key={label.id} x={label.x} y={label.y} textAnchor={label.anchor} fontSize={label.size}
-                className={`map2d-label map2d-label--${byId.get(label.id)?.location.kind}${label.emphasis ? ' is-emphasis' : ''}${view.current?.location.id === label.id ? ' is-current' : ''}`}>
+                className={`map2d-label map2d-label--${byId.get(label.id)?.location.kind}${label.emphasis ? ' is-emphasis' : ''}${(view.macroCurrent ?? view.current)?.location.id === label.id ? ' is-current' : ''}`}>
                 {label.text}
               </text>
             ))}

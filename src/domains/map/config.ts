@@ -226,6 +226,12 @@ function normalizeLocation(raw: Rec, taken: Set<string>, width: number, height: 
   const links = normalizeLinks(raw.links);
   if (links) location.links = links;
   if (raw.origin === 'story') location.origin = 'story';
+  const parentId = text(raw.parentId, 48);
+  if (parentId && parentId !== location.id) location.parentId = parentId;
+  const relativeDirection = text(raw.relativeDirection, 24);
+  if (relativeDirection) location.relativeDirection = relativeDirection;
+  const relativeMinutes = num(raw.relativeMinutes, 0);
+  if (relativeMinutes > 0) location.relativeMinutes = Math.round(clamp(relativeMinutes, 1, 1440));
   return location;
 }
 

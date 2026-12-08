@@ -21,7 +21,7 @@ import type { ProgressionModuleSchema, StatModuleSchema } from '../../modules/sc
 import { resolveProfessionBinding } from '../../data/professions';
 import { isProfessionModuleEnabled } from '../../gameplay/profession/featureGate';
 import { MAP_MODULE_ID, guessLocationKind, hashString, mapConfigOf, nearestRegion, resolveMapTheme } from './config';
-import { allLocations, buildGraph, estimateLeg, formatMinutes, placeNear, shortestPath, type LegContext, type LegEstimate, type MapGraph } from './graph';
+import { allLocations, buildGraph, estimateLeg, formatMinutes, macroParentOf, placeNear, shortestPath, type LegContext, type LegEstimate, type MapGraph } from './graph';
 import { mentionedLocations, resolveLocation } from './resolve';
 import {
   LOCATION_KIND_LABELS, MAP_LOCATION_KINDS, MAP_ROUTE_KINDS, TERRAIN_LABELS, routeKindLabel,
@@ -99,8 +99,12 @@ export function regionOf(config: MapModuleSchema, location: MapLocation | undefi
   return config.regions.find(region => region.id === location.regionId) ?? nearestRegion(config.regions, location.x, location.y);
 }
 
-/** 写进「当前位置」的地名：地区 · 地点（地名里已含地区名时只写地点）。 */
-export function placeLabel(config: MapModuleSchema, location: MapLocation): string {
+/** 写进「当前位置」的地名：局部地点写「父地点 · 子地点」，大地图地点写「地区 · 地点」。 */
+export function placeLabel(config: MapModuleSchema, location: MapLocation, locations?: readonly MapLocation[]): string {
+  if (location.parentId && locations) {
+    const parent = locations.find(item => item.id === location.parentId);
+    if (parent) return location.name.includes(parent.name) ? location.name : `${parent.name} · ${location.name}`;
+  }
   const region = regionOf(config, location);
   return region && !location.name.includes(region.name) && region.terrain !== 'sea' ? `${region.name} · ${location.name}` : location.name;
 }
@@ -388,7 +392,7 @@ function playerTravel(state: GameState, context: Ctx, target: MapLocation): Retu
     }
   }
   const here = currentLocationOf(config.map, runtimeOf(state))!;
-  state.世界.空间定位 = { ...(state.世界.空间定位 ?? { 当前位置: '' }), 当前位置: placeLabel(config.map, here) };
+  state.世界.空间定位 = { ...(state.世界.空间定位 ?? { 当前位置: '' }), 当前位置: placeLabel(config.map, here, allLocations(config.map, runtimeOf(state))) };
   const staminaAfter = Number(context.facts.read(state, 'player.stamina') ?? 0);
   const staminaText = config.stats && staminaBefore > staminaAfter ? `，${config.staminaName} -${Math.round(staminaBefore - staminaAfter)}` : '';
   const via = stops.length > 1 ? `经${stops.slice(0, -1).join('、')}，` : '';
@@ -433,6 +437,44 @@ export const MAP_DOMAIN_EVENTS: readonly DomainEventSpec[] = [
   { type: 'map.rested', label: '在某地休整', payload: 'id、hours' },
 ];
 
+const LOCAL_NAME_PATTERN = /(村头|村尾|村口|巷|街|坊|楼|阁|馆|客栈|酒家|酒肆|茶馆|铺|店|宅|府|院|堂|室|房|渡|渡口|码头|桥|门|广场|集市|后山|前院|后院|船|亭|祠|潭|坡|口|营|摊|灶|库|坞|棚)$/;
+const MACRO_NAME_PATTERN = /(城|府|州|郡|关|国|京|都|岛|洲|宗|派|教|谷|山脉|高原|草原|沙漠|海峡|星域)$/;
+const LOCAL_KINDS = new Set<MapLocation['kind']>(['village', 'camp', 'cave', 'ruin', 'market', 'home', 'wild', 'landmark', 'port', 'temple', 'academy', 'station']);
+
+function guessLocalMinutes(distanceText: string): number {
+  if (/隔壁|旁|步|丈|门口|院|屋|室内|紧邻|adjacent/i.test(distanceText)) return 5;
+  if (/远|郊外|山脚|下游|上游|十里|数里|far/i.test(distanceText)) return 30;
+  return 15;
+}
+
+/** 判断新发现的地点是否应归入当前大地点的「局部小地图」而不是直接占大舆图坐标。 */
+export function shouldPlaceLocally(
+  config: Pick<MapModuleSchema, 'scale'>,
+  input: {
+    scope?: string;
+    hasExplicitParent: boolean;
+    anchor?: MapLocation;
+    macroAnchor?: MapLocation;
+    name: string;
+    kind: MapLocation['kind'];
+    distanceText: string;
+    minutes?: number;
+  },
+): boolean {
+  if (!input.macroAnchor) return false;
+  if (input.hasExplicitParent || input.scope === 'local') return true;
+  if (input.scope === 'world' || input.scope === 'macro') return false;
+  // 城区级地图本身就是小尺度，不再二次折叠。
+  if (config.scale === 'city') return false;
+  // 已经在局部小地图里继续往前探（如村头 → 村尾），默认留在同一张局部图。
+  if (input.anchor?.parentId) return true;
+  if (/近|附近|旁|隔壁|步|里|米|丈|城内|城外|村内|镇内|周边|near|close|local/i.test(input.distanceText)) return true;
+  if (typeof input.minutes === 'number' && input.minutes > 0 && input.minutes <= 90) return true;
+  if (LOCAL_NAME_PATTERN.test(input.name)) return true;
+  if (LOCAL_KINDS.has(input.kind) && !MACRO_NAME_PATTERN.test(input.name)) return true;
+  return false;
+}
+
 function textArg(value: unknown, max = 60): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
@@ -470,7 +512,7 @@ export const mapModule: GameplayModule<MapModuleConfig> = {
     if (next.length !== runtime.discovered.length || next.some(id => !runtime.discovered.includes(id))) runtime.discovered = next;
     if (state.世界?.空间定位 && !String(state.世界.空间定位.当前位置 ?? '').trim()) {
       const here = currentLocationOf(config, runtime);
-      if (here) state.世界.空间定位.当前位置 = placeLabel(config, here);
+      if (here) state.世界.空间定位.当前位置 = placeLabel(config, here, locations);
     }
   },
   modifiers: (state, config) => {
@@ -506,7 +548,7 @@ export const mapModule: GameplayModule<MapModuleConfig> = {
       const path = origin ? shortestPath(buildGraph(config, runtime), origin.id, target.id, legContextFor(context.config)) : null;
       if (path) discover(state, context, path.nodes, 'story');
       arrive(state, context, target, { via: 'story', minutes: 0, ...(origin ? { from: origin.id } : {}) });
-      state.世界.空间定位 = { ...(state.世界.空间定位 ?? { 当前位置: '' }), 当前位置: placeLabel(config, target) };
+      state.世界.空间定位 = { ...(state.世界.空间定位 ?? { 当前位置: '' }), 当前位置: placeLabel(config, target, locations) };
       return { ok: true, message: `位置：${target.name}` };
     },
     discover: (state, args, context) => {
@@ -523,32 +565,74 @@ export const mapModule: GameplayModule<MapModuleConfig> = {
       if (!name) return { ok: false, reason: '新地点需要名字' };
       if (context.source === 'player') return { ok: false, reason: '新地点要在故事里出现后才会画上地图' };
       if (runtime.extraLocations.length >= MAX_EXTRA) return { ok: false, reason: '地图上的新地点太多了' };
-      const anchor = resolveLocation(args.near, locations) ?? currentLocationOf(config, runtime);
-      const position = placeNear(config, locations, anchor, {
-        ...(typeof args.direction === 'string' ? { direction: args.direction } : {}),
-        ...(typeof args.distance === 'string' || typeof args.distance === 'number' ? { distance: args.distance as string | number } : typeof args.minutes === 'number' ? { distance: args.minutes } : {}),
-        seed: hashString(name),
+      const explicitParent = resolveLocation(args.parent, locations);
+      const anchor = resolveLocation(args.near, locations) ?? explicitParent ?? currentLocationOf(config, runtime);
+      const description = textArg(args.description, 240);
+      const kind = typeof args.kind === 'string' && (MAP_LOCATION_KINDS as readonly string[]).includes(args.kind) ? args.kind as MapLocation['kind'] : guessLocationKind(name, description);
+      const direction = typeof args.direction === 'string' ? textArg(args.direction, 24) : '';
+      const rawMinutes = typeof args.minutes === 'number' && args.minutes > 0 ? args.minutes
+        : typeof args.distance === 'number' && args.distance > 0 ? args.distance : undefined;
+      const distanceText = typeof args.distance === 'string' ? args.distance : '';
+      const macroAnchor = macroParentOf(explicitParent ?? anchor, locations);
+      const localScope = shouldPlaceLocally(config, {
+        scope: typeof args.scope === 'string' ? args.scope : undefined,
+        hasExplicitParent: Boolean(explicitParent),
+        anchor,
+        macroAnchor,
+        name,
+        kind,
+        distanceText,
+        minutes: rawMinutes,
       });
+
       const taken = new Set(locations.map(location => location.id));
       let serial = runtime.extraLocations.length + 1;
       while (taken.has(`story_${serial}`)) serial++;
-      const description = textArg(args.description, 240);
-      const kind = typeof args.kind === 'string' && (MAP_LOCATION_KINDS as readonly string[]).includes(args.kind) ? args.kind as MapLocation['kind'] : guessLocationKind(name, description);
-      const location: MapLocation = {
-        id: `story_${serial}`, name, kind, x: position.x, y: position.y, origin: 'story',
-        ...(nearestRegion(config.regions, position.x, position.y) ? { regionId: nearestRegion(config.regions, position.x, position.y)!.id } : {}),
-        ...(description ? { description } : {}),
-      };
+
+      let location: MapLocation;
+      let routeMinutes: number | undefined = rawMinutes ? Math.round(rawMinutes) : undefined;
+      if (localScope && macroAnchor) {
+        const localMinutes = Math.min(180, Math.max(5, Math.round(rawMinutes ?? guessLocalMinutes(distanceText))));
+        routeMinutes = localMinutes;
+        location = {
+          id: `story_${serial}`,
+          name,
+          kind,
+          x: macroAnchor.x,
+          y: macroAnchor.y,
+          origin: 'story',
+          parentId: macroAnchor.id,
+          ...(macroAnchor.regionId ? { regionId: macroAnchor.regionId } : {}),
+          ...(direction ? { relativeDirection: direction } : {}),
+          relativeMinutes: localMinutes,
+          ...(description ? { description } : {}),
+        };
+      } else {
+        const position = placeNear(config, locations, macroAnchor ?? anchor, {
+          ...(direction ? { direction } : {}),
+          ...(typeof args.distance === 'string' || typeof args.distance === 'number' ? { distance: args.distance as string | number } : rawMinutes ? { distance: rawMinutes } : {}),
+          seed: hashString(name),
+          kind,
+        });
+        const region = nearestRegion(config.regions, position.x, position.y);
+        location = {
+          id: `story_${serial}`, name, kind, x: position.x, y: position.y, origin: 'story',
+          ...(region ? { regionId: region.id } : {}),
+          ...(description ? { description } : {}),
+        };
+      }
       runtime.extraLocations = [...runtime.extraLocations, location];
-      if (anchor) {
+      const connectFrom = localScope ? (anchor ?? macroAnchor) : (macroAnchor ?? anchor);
+      if (connectFrom) {
         const kindArg = typeof args.route === 'string' && (MAP_ROUTE_KINDS as readonly string[]).includes(args.route) ? args.route as MapRoute['kind'] : undefined;
         runtime.extraRoutes = [...runtime.extraRoutes, {
-          id: `story_route_${serial}`, from: anchor.id, to: location.id,
-          kind: kindArg ?? (config.landform === 'space' ? 'warp' : location.kind === 'cave' || location.kind === 'wild' || location.kind === 'ruin' ? 'trail' : 'road'),
+          id: `story_route_${serial}`, from: connectFrom.id, to: location.id,
+          kind: kindArg ?? (config.landform === 'space' ? 'warp' : location.kind === 'cave' || location.kind === 'wild' || location.kind === 'ruin' ? 'trail' : location.kind === 'port' ? 'river' : 'road'),
+          ...(routeMinutes ? { minutes: routeMinutes } : {}),
         }];
       }
       discover(state, context, [location.id], 'story');
-      return { ok: true, message: `地图上新添了「${name}」` };
+      return { ok: true, message: localScope && macroAnchor ? `局部地图「${macroAnchor.name}」新添了「${name}」` : `地图上新添了「${name}」` };
     },
     rest: (state, args, context) => {
       const config = context.config;
@@ -614,10 +698,18 @@ export const mapModule: GameplayModule<MapModuleConfig> = {
       const to = graph.locations.get(edge.to)!;
       return `${to.name}（${routeLabel(edge.route, context.config.theme)}，约${formatMinutes(leg.minutes)}${leg.danger ? `，危险 ${leg.danger}` : ''}）`;
     });
-    const known = allLocations(config, runtime).filter(location => runtime.discovered.includes(location.id));
+    const locations = allLocations(config, runtime);
+    const known = locations.filter(location => runtime.discovered.includes(location.id));
+    const parent = here.parentId ? locations.find(location => location.id === here.parentId) : undefined;
+    const hereTitle = parent ? `${parent.name} · ${here.name}` : here.name;
     if (audience === 'extraction') {
-      return `主角在地图上的「${here.name}」。正文里主角去了地图上的另一处时写 command map.travel {"to":"地名"}（本地只移动标记，不扣时间）；`
-        + `出现地图上没有的新地点写 map.discover {"name","near","direction","description"}。已知地点：${known.slice(0, 28).map(location => location.name).join('、')}。`;
+      const macroKnown = known.filter(location => !location.parentId);
+      const localKnown = parent ? known.filter(location => location.parentId === parent.id) : known.filter(location => location.parentId === here.id);
+      return `主角在地图上的「${hereTitle}」。正文里主角去了地图上的另一处时写 command map.travel {"to":"地名"}（本地只移动标记，不扣时间）；`
+        + `出现地图上没有的新地点写 map.discover {"name","scope":"local"|"world","near","direction","minutes","description"}：`
+        + `城内街区/客栈/渡口/村头村尾/周边小地点务必用 scope:"local"（挂在当前大地点下的局部小图，不占大舆图），跨州城池/关隘/大宗门才用 scope:"world"。`
+        + `已知大地点：${macroKnown.slice(0, 24).map(location => location.name).join('、')}。`
+        + (localKnown.length ? `当前周边局部地点：${localKnown.slice(0, 12).map(location => location.name).join('、')}。` : '');
     }
     const traits = [
       region ? `${region.name}${region.terrain !== 'sea' ? `·${TERRAIN_LABELS[region.terrain]}` : ''}` : '',
@@ -632,7 +724,7 @@ export const mapModule: GameplayModule<MapModuleConfig> = {
       here.links?.professions?.length ? '有职业会馆' : '',
     ].filter(Boolean).join('、');
     const progress = audience === 'director' ? `已知 ${known.length} 处，到过 ${runtime.visited.length} 处。` : '';
-    return `所在：${here.name}（${traits}）${detail ? `：${detail}` : ''}。${exits.length ? `可前往：${exits.join('、')}。` : ''}${services ? `此地${services}。` : ''}${progress}`;
+    return `所在：${hereTitle}（${traits}）${detail ? `：${detail}` : ''}。${exits.length ? `可前往：${exits.join('、')}。` : ''}${services ? `此地${services}。` : ''}${progress}`;
   },
 };
 

@@ -102,6 +102,12 @@ export interface MapLocation {
   links?: MapLocationLinks;
   /** 游戏中由正文或 AI 新增的地点。 */
   origin?: 'world' | 'story';
+  /** 所属大地点 id：有值时表示挂在该大地点下的局部小地点（如城内街区、村头村尾、周边渡口），不在大舆图上占坐标，而在局部拓扑小地图中展示。 */
+  parentId?: string;
+  /** 相对父地点或相邻参考点的方位（东 / 西北 / 村尾等），供局部小地图自动排版。 */
+  relativeDirection?: string;
+  /** 相对相邻参考点的预估步行分钟数，供局部小地图与赶路估算。 */
+  relativeMinutes?: number;
 }
 
 export interface MapRoute {

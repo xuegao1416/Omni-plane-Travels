@@ -405,3 +405,137 @@
   .map-dossier__card, .map-dossier__exits button, .map-dossier__meter i { animation: none; transition: none; }
 }
 :root[data-effects='off'] .map-dossier__card { animation: none; }
+
+/* ── 2D 大舆图上的局部子地点计数徽章 ─────────────────────────────────── */
+
+.map2d-subcount rect {
+  fill: #2e241b;
+  stroke: #f4ebd8;
+  stroke-width: 1;
+}
+.map2d-subcount text {
+  fill: #f7efe0;
+  font-size: 6.8px;
+  font-weight: 700;
+}
+.map2d--modern .map2d-subcount rect {
+  fill: #2f6db8;
+  stroke: #ffffff;
+}
+.map2d--scifi .map2d-subcount rect {
+  fill: #0f2538;
+  stroke: #4ce3ff;
+}
+.map2d--scifi .map2d-subcount text {
+  fill: #9beeff;
+}
+
+/* ── 局部拓扑小地图（Pointcrawl）─────────────────────────────────────── */
+
+.local-map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+  user-select: none;
+}
+
+.local-map__svg {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.local-map--ancient .local-map__bg { fill: #efe4cb; }
+.local-map--ancient .local-map__grid-line { stroke: rgba(112, 87, 57, 0.12); stroke-width: 0.8; }
+.local-map--ancient .local-map__ring { fill: none; stroke: rgba(112, 87, 57, 0.22); stroke-width: 1; stroke-dasharray: 4 5; }
+.local-map--ancient .local-map__ring.is-outer { stroke-opacity: 0.14; }
+.local-map--ancient .local-map__compass-labels text { fill: rgba(92, 68, 43, 0.55); font-size: 13px; font-weight: 600; letter-spacing: 2px; }
+.local-map--ancient .local-map__node-halo { fill: rgba(255, 250, 238, 0.86); stroke: rgba(118, 90, 56, 0.38); stroke-width: 1.4; }
+.local-map--ancient .local-map__node.is-parent .local-map__node-halo { fill: rgba(249, 236, 206, 0.96); stroke: #8a5e2c; stroke-width: 2; }
+.local-map--ancient .local-map__node.is-selected .local-map__node-halo { stroke: #b2412c; stroke-width: 2.2; }
+.local-map--ancient .local-map__label-name { fill: #2f2318; font-size: 13px; font-weight: 700; paint-order: stroke; stroke: #efe4cb; stroke-width: 3px; }
+.local-map--ancient .local-map__label-meta { fill: #6e563e; font-size: 10.5px; paint-order: stroke; stroke: #efe4cb; stroke-width: 2.5px; }
+.local-map--ancient .local-map__route-tag rect { fill: #f7efdc; stroke: rgba(118, 90, 56, 0.35); stroke-width: 1; }
+.local-map--ancient .local-map__route-tag text { fill: #5e4730; font-size: 10px; }
+.local-map--ancient .local-map__pin path { fill: #b2412c; stroke: #fff7ea; stroke-width: 1.2; }
+.local-map--ancient .local-map__pin text { fill: #fff7ea; font-size: 9px; font-weight: 700; }
+
+.local-map--modern .local-map__bg { fill: #f4f6f9; }
+.local-map--modern .local-map__grid-line { stroke: rgba(70, 95, 125, 0.1); stroke-width: 0.8; }
+.local-map--modern .local-map__ring { fill: none; stroke: rgba(70, 95, 125, 0.2); stroke-width: 1; stroke-dasharray: 4 4; }
+.local-map--modern .local-map__compass-labels text { fill: rgba(65, 85, 110, 0.55); font-size: 12px; font-weight: 600; }
+.local-map--modern .local-map__node-halo { fill: #ffffff; stroke: rgba(70, 95, 125, 0.32); stroke-width: 1.4; }
+.local-map--modern .local-map__node.is-parent .local-map__node-halo { stroke: #2f6db8; stroke-width: 2; }
+.local-map--modern .local-map__node.is-selected .local-map__node-halo { stroke: #d64a3e; stroke-width: 2.2; }
+.local-map--modern .local-map__label-name { fill: #1c2836; font-size: 13px; font-weight: 700; paint-order: stroke; stroke: #f4f6f9; stroke-width: 3px; }
+.local-map--modern .local-map__label-meta { fill: #55687d; font-size: 10.5px; }
+.local-map--modern .local-map__route-tag rect { fill: #ffffff; stroke: rgba(70, 95, 125, 0.28); stroke-width: 1; }
+.local-map--modern .local-map__route-tag text { fill: #44586f; font-size: 10px; }
+.local-map--modern .local-map__pin path { fill: #d64a3e; stroke: #ffffff; stroke-width: 1.2; }
+.local-map--modern .local-map__pin text { fill: #ffffff; font-size: 9px; font-weight: 700; }
+
+.local-map--scifi .local-map__bg { fill: #0a1420; }
+.local-map--scifi .local-map__grid-line { stroke: rgba(78, 206, 255, 0.1); stroke-width: 0.8; }
+.local-map--scifi .local-map__ring { fill: none; stroke: rgba(78, 206, 255, 0.24); stroke-width: 1; stroke-dasharray: 5 5; }
+.local-map--scifi .local-map__compass-labels text { fill: rgba(127, 216, 255, 0.55); font-size: 12px; font-weight: 600; }
+.local-map--scifi .local-map__node-halo { fill: rgba(14, 30, 48, 0.9); stroke: rgba(78, 206, 255, 0.42); stroke-width: 1.4; }
+.local-map--scifi .local-map__node.is-parent .local-map__node-halo { stroke: #3ee8ff; stroke-width: 2; }
+.local-map--scifi .local-map__node.is-selected .local-map__node-halo { stroke: #ff5cdc; stroke-width: 2.2; }
+.local-map--scifi .local-map__label-name { fill: #dff7ff; font-size: 13px; font-weight: 600; paint-order: stroke; stroke: #0a1420; stroke-width: 3px; }
+.local-map--scifi .local-map__label-meta { fill: #7eb6cc; font-size: 10.5px; }
+.local-map--scifi .local-map__route-tag rect { fill: #0f2134; stroke: rgba(78, 206, 255, 0.35); stroke-width: 1; }
+.local-map--scifi .local-map__route-tag text { fill: #9beeff; font-size: 10px; }
+.local-map--scifi .local-map__pin path { fill: #ff5cdc; stroke: #0a1420; stroke-width: 1.2; }
+.local-map--scifi .local-map__pin text { fill: #0a1420; font-size: 9px; font-weight: 700; }
+
+.local-map__route-line { stroke-width: 2; opacity: 0.85; }
+.local-map__route-walked { stroke: rgba(188, 128, 42, 0.38); stroke-width: 5; }
+.local-map__route-planned { stroke: #d14933; stroke-width: 3.4; stroke-linecap: round; }
+.local-map__node { cursor: pointer; }
+.local-map__node:hover .local-map__node-halo { filter: brightness(1.04); }
+
+.local-map__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-top: 1px solid rgba(120, 95, 65, 0.2);
+  background: rgba(246, 239, 224, 0.92);
+  color: #4c3b29;
+}
+.local-map--modern .local-map__footer {
+  background: rgba(255, 255, 255, 0.94);
+  border-top-color: rgba(70, 95, 125, 0.16);
+  color: #36495e;
+}
+.local-map--scifi .local-map__footer {
+  background: rgba(10, 22, 36, 0.94);
+  border-top-color: rgba(78, 206, 255, 0.22);
+  color: #9ed9ee;
+}
+.local-map__caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.local-map__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.88;
+}
+.local-map__back:hover { opacity: 1; }

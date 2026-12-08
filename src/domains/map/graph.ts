@@ -4,7 +4,8 @@
  */
 import { lineLength, routeLine } from './features';
 import { defaultMinutesPerUnit, nearestRegion } from './config';
-import type { MapLocation, MapModuleSchema, MapRegion, MapRoute, MapRouteKind, MapRuntimeState, MapTerrain } from './types';
+import { createTerrainField } from './terrain';
+import type { MapLocation, MapLocationKind, MapModuleSchema, MapRegion, MapRoute, MapRouteKind, MapRuntimeState, MapTerrain } from './types';
 
 export interface MapGraph {
   config: MapModuleSchema;
@@ -101,6 +102,10 @@ export function estimateLeg(graph: MapGraph, route: MapRoute, from: string, cont
   const b = graph.locations.get(to);
   const config = graph.config;
   let minutes = route.minutes ?? 0;
+  if (!minutes && (a?.parentId || b?.parentId)) {
+    const localMinutes = b?.parentId ? b.relativeMinutes : a?.relativeMinutes;
+    minutes = localMinutes && localMinutes > 0 ? localMinutes : 15;
+  }
   if (!minutes) {
     const line = a && b ? routeLine(route, a, b) : undefined;
     const distance = a && b ? (line ? lineLength(line) : distanceBetween(a, b)) : 100;
@@ -278,29 +283,118 @@ export function spreadLocations(locations: MapLocation[], width: number, height:
 const DIRECTIONS: Array<[RegExp, number]> = [
   [/东北|northeast|north-east|\bne\b/i, -45], [/西北|northwest|north-west|\bnw\b/i, -135],
   [/东南|southeast|south-east|\bse\b/i, 45], [/西南|southwest|south-west|\bsw\b/i, 135],
-  [/北|上方|north|\bn\b/i, -90], [/南|下方|south|\bs\b/i, 90], [/东|右|east|\be\b/i, 0], [/西|左|west|\bw\b/i, 180],
+  [/北|上方|村北|城北|north|\bn\b/i, -90], [/南|下方|村南|城南|south|\bs\b/i, 90],
+  [/东|右|村东|城东|村尾|east|\be\b/i, 0], [/西|左|村西|城西|村头|west|\bw\b/i, 180],
 ];
 
-/** 在 anchor 附近按方位与远近放一个新地点，避开已有地点。 */
-export function placeNear(config: Pick<MapModuleSchema, 'width' | 'height' | 'scale' | 'travel'>, existing: readonly MapLocation[], anchor: Pick<MapLocation, 'x' | 'y'> | undefined, hint: { direction?: string; distance?: string | number; seed: number }): { x: number; y: number } {
+/** 把中文或英文方位词解析为弧度（0 = 东，-π/2 = 北，π/2 = 南，π = 西）。 */
+export function parseDirectionAngle(direction?: string): number | undefined {
+  if (!direction) return undefined;
+  const matched = DIRECTIONS.find(([pattern]) => pattern.test(direction));
+  return matched ? (matched[1] * Math.PI) / 180 : undefined;
+}
+
+/** 顺着 parentId 找到所属大地图地点；本身就是大地图地点时返回自身。 */
+export function macroParentOf(location: MapLocation | undefined, locations: readonly MapLocation[] | Map<string, MapLocation>): MapLocation | undefined {
+  if (!location) return undefined;
+  const lookup = locations instanceof Map ? locations : new Map(locations.map(item => [item.id, item] as const));
+  let cursor: MapLocation = location;
+  const seen = new Set<string>([cursor.id]);
+  while (cursor.parentId) {
+    const parent = lookup.get(cursor.parentId);
+    if (!parent || seen.has(parent.id)) break;
+    seen.add(parent.id);
+    cursor = parent;
+  }
+  return cursor;
+}
+
+function isFullMapConfig(config: Pick<MapModuleSchema, 'width' | 'height' | 'scale' | 'travel'>): config is MapModuleSchema {
+  return 'regions' in config && Array.isArray((config as Partial<MapModuleSchema>).regions) && 'landform' in config;
+}
+
+/** 在 anchor 附近按方位与远近放一个新地点，避开已有地点与不合法地形（陆地地点绝不掉进海/湖里）。 */
+export function placeNear(
+  config: Pick<MapModuleSchema, 'width' | 'height' | 'scale' | 'travel'> & Partial<MapModuleSchema>,
+  existing: readonly MapLocation[],
+  anchor: Pick<MapLocation, 'x' | 'y' | 'regionId'> | undefined,
+  hint: { direction?: string; distance?: string | number; seed: number; kind?: MapLocationKind },
+): { x: number; y: number } {
   const origin = anchor ?? { x: config.width / 2, y: config.height / 2 };
-  const matched = hint.direction ? DIRECTIONS.find(([pattern]) => pattern.test(hint.direction!)) : undefined;
-  let angle = matched ? (matched[1] * Math.PI) / 180 : ((hint.seed % 360) * Math.PI) / 180;
-  let distance = 90;
+  const parsedAngle = parseDirectionAngle(hint.direction);
+  const baseAngle = parsedAngle ?? ((hint.seed % 360) * Math.PI) / 180;
+  let baseDistance = 84;
   if (typeof hint.distance === 'number' && hint.distance > 0) {
-    distance = hint.distance / (config.travel?.minutesPerUnit ?? defaultMinutesPerUnit(config.scale));
+    baseDistance = hint.distance / (config.travel?.minutesPerUnit ?? defaultMinutesPerUnit(config.scale));
   } else if (typeof hint.distance === 'string') {
-    if (/近|附近|旁|隔壁|near|close/i.test(hint.distance)) distance = 48;
-    else if (/远|遥|far/i.test(hint.distance)) distance = 170;
+    if (/近|附近|旁|隔壁|near|close/i.test(hint.distance)) baseDistance = 46;
+    else if (/远|遥|far/i.test(hint.distance)) baseDistance = 155;
   }
-  distance = Math.min(Math.max(distance, 32), Math.max(config.width, config.height) * 0.4);
+  baseDistance = Math.min(Math.max(baseDistance, 34), Math.max(config.width, config.height) * 0.35);
+
+  const macroExisting = existing.filter(location => !location.parentId);
   const margin = 24;
-  for (let attempt = 0; attempt < 24; attempt++) {
-    const x = Math.min(config.width - margin, Math.max(margin, origin.x + Math.cos(angle) * distance));
-    const y = Math.min(config.height - margin, Math.max(margin, origin.y + Math.sin(angle) * distance));
-    if (existing.every(location => distanceBetween(location, { x, y }) > 26)) return { x: Math.round(x), y: Math.round(y) };
-    angle += (attempt % 2 ? -1 : 1) * 0.35 * (attempt + 1);
-    if (attempt % 6 === 5) distance *= 1.2;
+  const field = isFullMapConfig(config) && config.landform !== 'space' ? createTerrainField(config) : null;
+  const isPort = hint.kind === 'port';
+  const anchorRegionIndex = anchor?.regionId && isFullMapConfig(config)
+    ? config.regions.findIndex(region => region.id === anchor.regionId)
+    : -1;
+
+  const isWaterAt = (x: number, y: number): boolean => {
+    if (!field) return false;
+    const sample = field.sample(x, y);
+    return sample.h < 0 || sample.biome === 'sea' || sample.biome === 'lake';
+  };
+
+  const nearWater = (x: number, y: number): boolean => {
+    if (!field) return false;
+    for (let step = 0; step < 8; step++) {
+      const a = (step * Math.PI) / 4;
+      if (isWaterAt(x + Math.cos(a) * 20, y + Math.sin(a) * 20)) return true;
+    }
+    return false;
+  };
+
+  const distanceFactors = [1, 0.78, 1.25, 0.58, 1.5, 0.44, 1.8];
+  const angleOffsets = [0, 0.26, -0.26, 0.55, -0.55, 0.9, -0.9, 1.3, -1.3, 1.75, -1.75, 2.25, -2.25, 2.75, -2.75, Math.PI];
+
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const factor of distanceFactors) {
+    const dist = Math.min(Math.max(baseDistance * factor, 30), Math.max(config.width, config.height) * 0.42);
+    for (const offset of angleOffsets) {
+      const angle = baseAngle + offset;
+      const x = Math.round(Math.min(config.width - margin, Math.max(margin, origin.x + Math.cos(angle) * dist)));
+      const y = Math.round(Math.min(config.height - margin, Math.max(margin, origin.y + Math.sin(angle) * dist)));
+      const minGap = macroExisting.reduce((min, location) => Math.min(min, distanceBetween(location, { x, y })), Infinity);
+      if (minGap < 26) continue;
+
+      let score = 100 - Math.abs(offset) * 18 - Math.abs(factor - 1) * 20;
+      if (minGap >= 38) score += 8;
+
+      if (field) {
+        const sample = field.sample(x, y);
+        const water = sample.h < 0 || sample.biome === 'sea' || sample.biome === 'lake';
+        if (water) {
+          // 陆地地点绝不能落海/落湖；港口也尽量留在陆地岸边，不飘到深海。
+          if (!isPort || sample.h < -0.04) continue;
+          score -= 35;
+        } else if (isPort && nearWater(x, y)) {
+          score += 22;
+        }
+        if (anchorRegionIndex >= 0 && sample.region === anchorRegionIndex) {
+          score += 18;
+        }
+      }
+
+      if (!best || score > best.score) best = { x, y, score };
+    }
+    if (best && best.score >= 95) break;
   }
-  return { x: Math.round(Math.min(config.width - margin, Math.max(margin, origin.x + 30))), y: Math.round(Math.min(config.height - margin, Math.max(margin, origin.y + 30))) };
+
+  if (best) return { x: best.x, y: best.y };
+  // 兜底：停在锚点附近不越界的位置。
+  return {
+    x: Math.round(Math.min(config.width - margin, Math.max(margin, origin.x + 28))),
+    y: Math.round(Math.min(config.height - margin, Math.max(margin, origin.y))),
+  };
 }
