@@ -245,87 +245,6 @@ function validateEventPackShape(data: unknown, label: string): WorkshopContentVa
   return { ok: true };
 }
 
-const ADVENTURE_COLLECTIONS = ['scenes', 'chapters', 'steps'] as const;
-
-function validateAdventureShape(data: Record<string, unknown>): WorkshopContentValidationResult {
-  const common = validateCommonNamedAsset(data, '冒险包');
-  if (!common.ok) return common;
-  const key = ADVENTURE_COLLECTIONS.find(name => data[name] !== undefined);
-  if (!key) return contentError('INVALID_ADVENTURE_PACK', '冒险包必须包含 scenes、chapters 或 steps 数组');
-  const scenes = data[key];
-  if (!Array.isArray(scenes)) return contentError('INVALID_ADVENTURE_PACK', `${key} 必须是数组`, key);
-  if (scenes.length === 0 || scenes.length > 64) return contentError('INVALID_ADVENTURE_PACK', '冒险包需要 1 到 64 个场景', key);
-  const ids = new Set<string>();
-  for (let index = 0; index < scenes.length; index += 1) {
-    const scene = scenes[index];
-    const path = `${key}[${index}]`;
-    if (!recordValue(scene)) return contentError('INVALID_ADVENTURE_SCENE', '场景必须是 JSON 对象', path);
-    if (typeof scene.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(scene.id)) {
-      return contentError('INVALID_ADVENTURE_SCENE', '场景 id 只能用字母、数字、下划线和短横线（最长 64）', `${path}.id`);
-    }
-    // 场景会编译成事件卡，事件 id 只能是小写，所以按小写判断重复。
-    if (ids.has(scene.id.toLowerCase())) return contentError('INVALID_ADVENTURE_SCENE', `场景 id「${scene.id}」重复`, `${path}.id`);
-    ids.add(scene.id.toLowerCase());
-    if (typeof scene.text !== 'string' || !scene.text.trim()) return contentError('INVALID_ADVENTURE_SCENE', '场景缺少 text', `${path}.text`);
-    if (scene.options !== undefined && !Array.isArray(scene.options)) return contentError('INVALID_ADVENTURE_SCENE', 'options 必须是数组', `${path}.options`);
-    for (const [optionIndex, option] of (Array.isArray(scene.options) ? scene.options : []).entries()) {
-      if (!recordValue(option) || typeof option.label !== 'string' || !option.label.trim()) {
-        return contentError('INVALID_ADVENTURE_OPTION', '选项必须有 label', `${path}.options[${optionIndex}]`);
-      }
-    }
-  }
-  for (let index = 0; index < scenes.length; index += 1) {
-    const scene = scenes[index] as Record<string, unknown>;
-    for (const [optionIndex, option] of (Array.isArray(scene.options) ? scene.options as Record<string, unknown>[] : []).entries()) {
-      const targets = [option.next, recordValue(option.success) ? option.success.next : undefined, recordValue(option.failure) ? option.failure.next : undefined];
-      for (const target of targets) {
-        if (target !== undefined && (typeof target !== 'string' || !ids.has(target.toLowerCase()))) {
-          return contentError('INVALID_ADVENTURE_LINK', `选项指向的场景「${String(target)}」不存在`, `${key}[${index}].options[${optionIndex}]`);
-        }
-      }
-    }
-  }
-  return { ok: true };
-}
-
-const THEME_TOKEN_PATTERN = /^--d-[a-z0-9-]{1,40}$/;
-const THEME_VALUE_PATTERN = /^(#[0-9a-f]{3}|#[0-9a-f]{6}|\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3})$/i;
-
-function validateThemeTokens(tokens: unknown, path: string): WorkshopContentValidationResult {
-  if (!recordValue(tokens)) return contentError('INVALID_VISUAL_THEME', '主题色板必须是对象', path);
-  const entries = Object.entries(tokens);
-  if (entries.length > 80) return contentError('INVALID_VISUAL_THEME', '主题色板最多 80 项', path);
-  for (const [token, value] of entries) {
-    if (!THEME_TOKEN_PATTERN.test(token)) return contentError('INVALID_VISUAL_THEME', `不支持的主题变量「${token}」（只接受 --d- 开头的颜色变量）`, `${path}.${token}`);
-    if (typeof value !== 'string' || !THEME_VALUE_PATTERN.test(value.trim())) {
-      return contentError('INVALID_VISUAL_THEME', `主题变量「${token}」必须是 #rrggbb 或 “r, g, b”`, `${path}.${token}`);
-    }
-  }
-  return { ok: true };
-}
-
-function validateVisualTheme(data: Record<string, unknown>): WorkshopContentValidationResult {
-  const common = validateCommonNamedAsset(data, '视觉主题');
-  if (!common.ok) return common;
-  const palettes: Array<[string, unknown]> = [];
-  for (const key of ['tokens', 'variables'] as const) if (data[key] !== undefined) palettes.push([key, data[key]]);
-  if (recordValue(data.theme)) palettes.push(['theme', data.theme]);
-  if (recordValue(data.themes)) {
-    for (const [name, palette] of Object.entries(data.themes)) {
-      if (name !== 'night' && name !== 'dawn') return contentError('INVALID_VISUAL_THEME', 'themes 只能包含 night 和 dawn', `themes.${name}`);
-      palettes.push([`themes.${name}`, palette]);
-    }
-  }
-  if (palettes.length === 0 && !Array.isArray(data.assets)) {
-    return contentError('INVALID_VISUAL_THEME', '视觉主题必须包含 tokens、themes、theme、variables 或 assets');
-  }
-  for (const [path, palette] of palettes) {
-    const result = validateThemeTokens(palette, path);
-    if (!result.ok) return result;
-  }
-  return { ok: true };
-}
-
 /** 每种公开类型的服务端结构校验（客户端安装前会再校验一次）。 */
 export function validateWorkshopContent(type: WorkshopItemType, data: unknown): WorkshopContentValidationResult {
   if (isLocalOnlyAssetType(type)) return contentError('PRIVATE_CONTENT_TYPE', String(privateContentTypeError(type).body.message));
@@ -361,8 +280,6 @@ export function validateWorkshopContent(type: WorkshopItemType, data: unknown): 
       const workflow = recordValue(data.workflow) ? data.workflow : data;
       return validateWorkflowShape(workflow);
     }
-    case 'adventure_pack': return validateAdventureShape(data);
-    case 'visual_theme': return validateVisualTheme(data);
     default: return contentError('INVALID_TYPE', 'type 不受支持');
   }
 }

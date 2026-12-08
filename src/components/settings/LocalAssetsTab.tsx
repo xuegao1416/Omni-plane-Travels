@@ -4,8 +4,8 @@
 import { lazy,Suspense,useCallback,useEffect,useMemo,useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-BookOpen,CalendarDays,Compass,Download,Globe,Layers,Loader,
-Package,Palette,Pencil,Puzzle,Trash2,TrendingUp,Upload,User,
+BookOpen,CalendarDays,Download,Globe,Layers,Loader,
+Package,Pencil,Puzzle,Trash2,TrendingUp,Upload,User,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { STORAGE_KEYS } from '../../config/storageKeys';
@@ -27,16 +27,10 @@ listCustomGameplayModules,
 saveCustomGameplayModule,
 } from '../../custom-modules/storage';
 import { allWebEvents,deleteWebEvent,type WebEventRecord } from '../../modules/eventDb';
-import {
-deleteWorkshopRuntimeAsset,
-listWorkshopRuntimeAssets,
-updateWorkshopRuntimeAsset,
-} from '../../workshop/runtimeAssets';
-import { adventureEventPackId } from '../../workshop/adventure';
 import { forgetLocalTarget, type InstallTargetKind } from '../../workshop/installs';
 import { localAssetKey, publishLocalAsset } from '../../workshop/publish';
 import { describeWorkshopError } from '../../workshop/api';
-import { adventureCompiledPackIds, isWorkflowRecord, portableAssetData } from '../../workshop/localAssets';
+import { isWorkflowRecord, portableAssetData } from '../../workshop/localAssets';
 import StructuredAssetEditor from './StructuredAssetEditor';
 
 const WorldEditorForm = lazy(() => import('../start/WorldEditorForm'));
@@ -82,8 +76,6 @@ const ASSET_TYPES: Record<WorkshopAssetType, AssetTypeInfo> = {
   gameplay_module: { label: '玩法模块', icon: Puzzle, category: 'gameplay' },
   event_pack: { label: '事件包', icon: CalendarDays, category: 'story' },
   workflow_pack: { label: '工作流包', icon: TrendingUp, category: 'story' },
-  adventure_pack: { label: '冒险包', icon: Compass, category: 'story' },
-  visual_theme: { label: '视觉主题', icon: Palette, category: 'visual' },
   character_preset: {
     label: '人物预设', icon: User, category: 'character', storageKey: STORAGE_KEYS.PLAYER_PRESETS,
     getName: item => item.name || '未命名预设', getDesc: item => item.background || '', publishable: false,
@@ -141,8 +133,6 @@ const LOCAL_TARGET_KINDS: Partial<Record<WorkshopAssetType, InstallTargetKind>> 
   gameplay_module: 'module',
   event_pack: 'event',
   workflow_pack: 'event',
-  adventure_pack: 'asset',
-  visual_theme: 'asset',
 };
 
 export default function LocalAssetsTab() {
@@ -177,9 +167,7 @@ export default function LocalAssetsTab() {
       } catch { next.gameplay_module = []; }
 
       try {
-        // 冒险包编译出的事件卡包跟着冒险包原件走，不单独列出。
-        const compiled = await adventureCompiledPackIds();
-        const records = (await allWebEvents()).filter(record => !record.builtin && !compiled.has(record.id));
+        const records = (await allWebEvents()).filter(record => !record.builtin);
         for (const record of records) {
           const type = isWorkflowRecord(record) ? 'workflow_pack' : 'event_pack';
           next[type].push({
@@ -192,15 +180,6 @@ export default function LocalAssetsTab() {
       } catch {
         next.event_pack = [];
         next.workflow_pack = [];
-      }
-
-      try {
-        for (const asset of await listWorkshopRuntimeAssets()) {
-          next[asset.type].push({ id: asset.id, name: asset.title || asset.id, desc: '', raw: asset });
-        }
-      } catch {
-        next.adventure_pack = [];
-        next.visual_theme = [];
       }
 
       if (!cancelled) {
@@ -250,8 +229,6 @@ export default function LocalAssetsTab() {
       if (editor.type === 'gameplay_module') {
         await saveCustomGameplayModule({ ...editor.data, id: editor.asset.id, name });
         window.dispatchEvent(new Event('custom-modules-changed'));
-      } else if (editor.type === 'adventure_pack' || editor.type === 'visual_theme') {
-        await updateWorkshopRuntimeAsset(editor.asset.id, { title: name, data: editor.data });
       } else if (editor.type === 'character_preset' || editor.type === 'history_preset') {
         replaceLocalStorageAsset(editor.type, editor.asset.id, { ...editor.data, id: editor.asset.id, name });
       } else {
@@ -326,9 +303,6 @@ export default function LocalAssetsTab() {
         window.dispatchEvent(new Event('custom-modules-changed'));
       } else if (activeType === 'event_pack' || activeType === 'workflow_pack') {
         await deleteWebEvent(asset.id);
-      } else if (activeType === 'adventure_pack' || activeType === 'visual_theme') {
-        await deleteWorkshopRuntimeAsset(asset.id);
-        if (activeType === 'adventure_pack') await forgetLocalTarget('event', adventureEventPackId(asset.raw?.data));
       } else {
         const info = ASSET_TYPES[activeType];
         const list: any[] = JSON.parse(localStorage.getItem(info.storageKey!) || '[]');
@@ -444,7 +418,7 @@ export default function LocalAssetsTab() {
         document.body,
       )}
 
-      {editor && ['gameplay_module', 'adventure_pack', 'visual_theme', 'character_preset', 'history_preset'].includes(editor.type) && (
+      {editor && ['gameplay_module', 'character_preset', 'history_preset'].includes(editor.type) && (
         <StructuredAssetEditor
           typeLabel={ASSET_TYPES[editor.type].label}
           name={editor.name}

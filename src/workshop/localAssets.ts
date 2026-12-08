@@ -9,8 +9,6 @@ import { listCustomGameplayModules } from '../custom-modules/storage';
 import { allWebEvents, type WebEventRecord } from '../modules/eventDb';
 import { getNpcTemplates } from '../storage/templateStore';
 import type { PublicWorkshopType } from '../workshopCatalog';
-import { adventureEventPackId } from './adventure';
-import { listWorkshopRuntimeAssets } from './runtimeAssets';
 
 export interface PublishableAsset {
   id: string;
@@ -22,15 +20,6 @@ export interface PublishableAsset {
 /** 规则包与带 workflow.json 的包归为工作流包，其余为事件包（与“本地资产”页一致）。 */
 export function isWorkflowRecord(record: WebEventRecord): boolean {
   return record.manifest.type === 'rule' || typeof record.files['schema/workflow.json'] === 'string';
-}
-
-/** 冒险包编译出的事件卡包：由冒险包原件管理，不单独列出或发布。 */
-export async function adventureCompiledPackIds(): Promise<Set<string>> {
-  try {
-    return new Set((await listWorkshopRuntimeAssets()).filter(asset => asset.type === 'adventure_pack').map(asset => adventureEventPackId(asset.data)));
-  } catch {
-    return new Set();
-  }
 }
 
 export async function listPublishableAssets(type: PublicWorkshopType): Promise<PublishableAsset[]> {
@@ -49,14 +38,10 @@ export async function listPublishableAssets(type: PublicWorkshopType): Promise<P
       return (await listCustomGameplayModules()).map(record => ({ id: record.module.id, name: record.module.name || '未命名玩法模块', desc: record.module.description || '', raw: record }));
     case 'event_pack':
     case 'workflow_pack': {
-      const compiled = await adventureCompiledPackIds();
       return (await allWebEvents())
-        .filter(record => !record.builtin && !compiled.has(record.id) && (isWorkflowRecord(record) ? 'workflow_pack' : 'event_pack') === type)
+        .filter(record => !record.builtin && (isWorkflowRecord(record) ? 'workflow_pack' : 'event_pack') === type)
         .map(record => ({ id: record.id, name: record.manifest.name || record.id, desc: record.manifest.description || '', raw: record }));
     }
-    case 'adventure_pack':
-    case 'visual_theme':
-      return (await listWorkshopRuntimeAssets()).filter(asset => asset.type === type).map(asset => ({ id: asset.id, name: asset.title || asset.id, desc: '', raw: asset }));
     default:
       return [];
   }
@@ -84,6 +69,5 @@ export async function portableAssetData(type: PublicWorkshopType, raw: unknown):
     return JSON.parse(workflow);
   }
   if (type === 'gameplay_module') return source.module;
-  if (type === 'adventure_pack' || type === 'visual_theme') return source.data;
   return raw;
 }

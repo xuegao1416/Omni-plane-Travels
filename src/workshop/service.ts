@@ -30,7 +30,6 @@ import {
   type WorkshopItemSummary,
   type WorkshopStatus,
 } from './protocol';
-import { activateVisualTheme, getActiveVisualThemeId } from './visualTheme';
 
 export type InstallAction = 'install' | 'update' | 'reinstall' | 'skip';
 
@@ -250,7 +249,6 @@ export async function uninstall(itemId: string): Promise<{ removed: string[] }> 
   if (preview.blockedBy.length) throw new Error(`「${preview.blockedBy.map(record => record.title).join('」「')}」还依赖它，请先卸载它们`);
   if (!preview.records.length) throw new Error('这个条目没有安装记录');
   const undo: Array<() => Promise<void>> = [];
-  const activeTheme = getActiveVisualThemeId();
   try {
     for (const record of preview.records) {
       for (const target of record.targets) undo.push(await removeLocalTarget(target));
@@ -262,9 +260,6 @@ export async function uninstall(itemId: string): Promise<{ removed: string[] }> 
       try { await step(); } catch { /* 保留最初的错误 */ }
     }
     throw error;
-  }
-  if (activeTheme && preview.records.some(record => record.targets.some(target => target.kind === 'asset' && target.id === activeTheme))) {
-    await activateVisualTheme(null);
   }
   return { removed: preview.records.map(record => record.title) };
 }

@@ -22,8 +22,6 @@ const CATEGORY_OF: Record<PublicWorkshopType, string> = {
   gameplay_module: 'gameplay',
   event_pack: 'story',
   workflow_pack: 'story',
-  adventure_pack: 'story',
-  visual_theme: 'visual',
 };
 
 const MODE_TITLES: Record<PublishMode, string> = {

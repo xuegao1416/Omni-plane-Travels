@@ -9,13 +9,11 @@ import { readCanonicalEventPack } from '../modules/eventPackFormat';
 import { putGlobal } from '../storage/db';
 import { getNpcTemplates } from '../storage/templateStore';
 import { WorkshopApiError, type WorkshopApi } from './api';
-import { compileAdventure } from './adventure';
 import { installWorkshopContent } from './installers';
 import { listInstalls } from './installs';
 import { compareVersions, resolvePublishVersion, workshopContentId, type WorkshopItemSummary } from './protocol';
 import { getPublication, publishLocalAsset } from './publish';
 import { executeInstall, previewInstall, previewUninstall, uninstall } from './service';
-import { themeCss, themePalettes, toRgbTriple } from './visualTheme';
 
 const moduleDefinition = (id = 'workshop-module') => ({
   kind: 'custom-gameplay-module',
@@ -111,52 +109,6 @@ describe('workshop installers', () => {
 
     await installWorkshopContent({ item: meta('item-x', 'world_package'), data: { id: 'mine', name: '工坊世界', description: 'x' }, conflict: 'replace' });
     expect(customWorlds().map(world => world.name)).toEqual(['工坊世界']);
-  });
-});
-
-describe('adventure packs', () => {
-  const adventure = {
-    id: 'Lost-Temple', name: '失落神殿', description: '一段短冒险',
-    scenes: [
-      { id: 'gate', title: '神殿大门', text: '石门半掩。', options: [{ label: '推门而入', next: 'hall', effects: [{ stat: 'attrB', delta: -5 }] }, { label: '离开' }] },
-      { id: 'hall', title: '大厅', text: '壁画在火光里晃动。' },
-      { id: 'treasure', title: '宝库', text: '金光一片。', options: [{ label: '收下宝物', effects: [{ currency: 50 }] }] },
-      { id: 'orphan', title: '无人知晓', text: '没有路通向这里。', options: [{ label: '回去' }] },
-      { id: 'epilogue', title: '尾声', text: '多年以后。', trigger: { on: ['turn.ended'], when: { fact: 'flags.神殿', op: '==', value: true }, once: true } },
-    ],
-  };
-
-  test('compiles scenes into a readable card pack: one opening trigger, follow-ups out of the deck, linear steps chained', () => {
-    const compiled = compileAdventure(adventure, { version: '1.2.0', author: '作者' });
-    expect(compiled.packId).toBe('adventure-lost-temple');
-    const pack = readCanonicalEventPack(compiled.files);
-    // hall 没写选项，自动“继续”接到 treasure；orphan 不可达被跳过；epilogue 有自己的触发器。
-    expect(pack.eventIds).toEqual(['gate', 'hall', 'treasure', 'epilogue']);
-    expect(compiled.warnings.join('\n')).toContain('无人知晓');
-    const definitions = compileRuntimePack({ manifest: compiled.manifest, files: compiled.files } as never, files => [...readCanonicalEventPack(files).workflows]);
-    const byId = Object.fromEntries(definitions.map(def => [def.eventId, def]));
-    expect(byId.gate.trigger.on).toEqual(['turn.ended']);
-    expect(byId.gate.once).toBe(true);
-    expect(byId.hall.trigger.on).toEqual([]);
-    expect(byId.treasure.trigger.on).toEqual([]);
-    expect(byId.epilogue.trigger.on).toEqual(['turn.ended']);
-    expect(definitions.some(def => def.trigger.on.includes('deck'))).toBe(false);
-    const hallOptions = JSON.parse(pack.workflowByEventId.get('hall')!.nodes.find(node => node.typeId === 'choice.static')!.widgetValues!.options as string);
-    expect(hallOptions).toEqual([{ label: '继续', next: 'treasure' }]);
-  });
-
-  test('installing keeps the source for editing and adds a disabled card pack that uninstall removes', async () => {
-    const workshop = fakeWorkshop([{ item: { id: 'adv-1', type: 'adventure_pack' }, data: adventure }]);
-    const preview = await previewInstall('adv-1', workshop.api);
-    const result = await executeInstall(preview, {}, workshop.api);
-    expect(result.labels[0]).toContain('4 个场景');
-    const record = await getWebEvent('adventure-lost-temple');
-    expect(record?.enabled).toBe(false);
-    expect(record?.manifest.type).toBe('card');
-    expect((await listInstalls())[0].targets.map(target => target.kind)).toEqual(['asset', 'event']);
-    await uninstall('adv-1');
-    expect(await getWebEvent('adventure-lost-temple')).toBeUndefined();
-    expect(await listInstalls()).toEqual([]);
   });
 });
 
@@ -301,19 +253,5 @@ describe('workshop protocol helpers', () => {
     expect(workshopContentId('workflow_pack', { id: 'flow', nodes: [] })).toBe('flow');
     expect(workshopContentId('world_package', { id: 'w' })).toBe('w');
     expect(workshopContentId('world_package', [])).toBeNull();
-  });
-});
-
-describe('visual themes', () => {
-  test('palettes accept hex or rgb triples for --d- tokens only, per theme', () => {
-    expect(toRgbTriple('#ff8000')).toBe('255, 128, 0');
-    expect(toRgbTriple('#abc')).toBe('170, 187, 204');
-    expect(toRgbTriple('300, 0, 0')).toBeNull();
-    const palettes = themePalettes({ tokens: { '--d-gold': '#ffcc00', color: 'red', '--d-ink': 'url(x)' }, themes: { dawn: { '--d-gold': '10, 20, 30' } } });
-    expect(palettes).toEqual({ night: { '--d-gold': '255, 204, 0' }, dawn: { '--d-gold': '10, 20, 30' } });
-    const css = themeCss(palettes);
-    expect(css).toContain(":root:not([data-ui-theme='dawn']) {\n  --d-gold: 255, 204, 0;");
-    expect(css).toContain(":root:root[data-ui-theme='dawn'] {\n  --d-gold: 10, 20, 30;");
-    expect(css).not.toContain('!important');
   });
 });

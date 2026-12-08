@@ -24,10 +24,8 @@ import type { EventPackType, Manifest } from '../modules/schema';
 import { workflowToRuleFile } from '../modules/workflowConverters';
 import type { WorkflowDefinition } from '../modules/workflowSchema';
 import type { PublicWorkshopType } from '../workshopCatalog';
-import { adventureEventPackId, compileAdventure } from './adventure';
-import { targetOwner, type InstallTarget, type InstallTargetKind, type WorkshopInstallRecord } from './installs';
+import { emitWindowEvent, targetOwner, type InstallTarget, type InstallTargetKind, type WorkshopInstallRecord } from './installs';
 import { workshopContentId } from './protocol';
-import { emitWindowEvent, getWorkshopRuntimeAsset, putWorkshopRuntimeAsset, restoreWorkshopRuntimeAsset } from './runtimeAssets';
 
 export type ConflictPolicy = 'replace' | 'copy';
 
@@ -74,8 +72,6 @@ const TYPE_LABELS: Record<PublicWorkshopType, string> = {
   gameplay_module: '玩法模块',
   event_pack: '事件包',
   workflow_pack: '工作流包',
-  adventure_pack: '冒险包',
-  visual_theme: '视觉主题',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,8 +98,6 @@ export function plannedLocalId(type: PublicWorkshopType, contentId: string | nul
     case 'gameplay_module': return contentId ? { kind: 'module', id: contentId } : null;
     case 'event_pack':
     case 'workflow_pack': return { kind: 'event', id: contentId || itemId };
-    case 'adventure_pack': return { kind: 'event', id: adventureEventPackId({ id: contentId || itemId }) };
-    case 'visual_theme': return { kind: 'asset', id: itemId };
     default: return null;
   }
 }
@@ -295,45 +289,6 @@ async function installEventPack(context: InstallContext): Promise<InstallOperati
   };
 }
 
-async function installAdventure(context: InstallContext): Promise<InstallOperation> {
-  const base = adventureEventPackId(context.data);
-  const id = await chooseLocalId('event', base, context);
-  const compiled = compileAdventure(context.data, { version: context.item.version, author: context.item.authorName, title: context.item.title });
-  const manifest = { ...compiled.manifest, id };
-  const files = { ...compiled.files, 'manifest.json': JSON.stringify(manifest, null, 2) };
-  const previousAsset = await putWorkshopRuntimeAsset({
-    id: context.item.id, type: 'adventure_pack', version: context.item.version, title: context.item.title, data: jsonCopy(context.data), installedAt: Date.now(),
-  });
-  let rollbackEvent: () => Promise<void>;
-  try {
-    rollbackEvent = await writeEventRecord({ id, manifest, enabled: false, status: 'installed', installedAt: new Date().toISOString(), files });
-  } catch (error) {
-    await restoreWorkshopRuntimeAsset(context.item.id, previousAsset);
-    throw error;
-  }
-  return {
-    label: `冒险包「${manifest.name}」（${compiled.sceneCount} 个场景）`,
-    targets: [{ kind: 'asset', id: context.item.id, label: context.item.title }, { kind: 'event', id, label: manifest.name }],
-    warnings: [...compiled.warnings, ...(id !== base ? [`本地已有 id 为「${base}」的事件包，冒险已另存为「${id}」`] : [])],
-    rollback: async () => {
-      await rollbackEvent();
-      await restoreWorkshopRuntimeAsset(context.item.id, previousAsset);
-    },
-  };
-}
-
-async function installTheme(context: InstallContext): Promise<InstallOperation> {
-  const previous = await putWorkshopRuntimeAsset({
-    id: context.item.id, type: 'visual_theme', version: context.item.version, title: context.item.title, data: jsonCopy(context.data), installedAt: Date.now(),
-  });
-  return {
-    label: `视觉主题「${context.item.title}」`,
-    targets: [{ kind: 'asset', id: context.item.id, label: context.item.title }],
-    warnings: [],
-    rollback: () => restoreWorkshopRuntimeAsset(context.item.id, previous),
-  };
-}
-
 async function installNpc(context: InstallContext): Promise<InstallOperation> {
   const source = isRecord(context.data) ? context.data : {};
   const npc = (isRecord(source.npc) ? source.npc : source) as unknown as NpcTemplate['npc'];
@@ -357,8 +312,6 @@ export async function installWorkshopContent(context: InstallContext): Promise<I
     case 'gameplay_module': return installModule(context);
     case 'event_pack':
     case 'workflow_pack': return installEventPack(context);
-    case 'adventure_pack': return installAdventure(context);
-    case 'visual_theme': return installTheme(context);
     case 'npc_template': return installNpc(context);
     default: throw new Error(`不支持安装类型：${String(context.item.type)}`);
   }
@@ -391,20 +344,11 @@ export async function removeLocalTarget(target: InstallTarget): Promise<() => Pr
       if (previous) deleteNpcTemplate(target.id);
       return async () => { if (previous) putNpcTemplate(previous); };
     }
-    case 'asset': {
-      const previous = await getWorkshopRuntimeAsset(target.id);
-      // 产物（事件包）作为独立的 target 单独删除，这里只删原件。
-      await restoreWorkshopRuntimeAsset(target.id, undefined);
-      return async () => { if (previous) await putWorkshopRuntimeAsset(previous); };
-    }
     default: return async () => {};
   }
 }
 
 /** 本地资产是否还在（已安装列表用来提示“本地已被删除”）。 */
 export async function targetExists(target: InstallTarget): Promise<boolean> {
-  if (target.kind === 'asset') {
-    return Boolean(await getWorkshopRuntimeAsset(target.id));
-  }
   return (await localExists(target.kind, target.id)).exists;
 }
