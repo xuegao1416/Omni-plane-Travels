@@ -33,33 +33,25 @@ type PipelineTaskId =
 
 `MemoryPipelineStage` 这个类型名**在仓库中不存在**。
 
-**执行顺序**（`src/engine/pipelineTypes.ts:72-82` 的 `DEFAULT_EXECUTION_ORDER`，共 9 层；`variable` 是其后单独的第 10 层）：
+**执行顺序**（`src/engine/pipelineTypes.ts` 的 `DEFAULT_EXECUTION_ORDER`，共 4 层）：
 
 ```
-main（正文生成完成）
+memory_retrieve_plan（发送前检索）
+  ↓
+main（正文生成）
   ↓
 [memory_write ──并行── memory_summary ──并行── memory_vector]  ← 3 个并行阶段
   ↓ (全部完成)
-memory_query_rewrite  ← 串行
-  ↓
-memory_retrieve_plan  ← 串行
-  ↓
-memory_multi_round    ← 串行
-  ↓
-memory_rerank         ← 串行
-  ↓
-memory_retrieve_finalize ← 串行
-  ↓
-memory_compile        ← 串行
-  ↓
 variable              ← 串行（变量提取，不属记忆）
   ↓
 settlement            ← 循环外单独执行（玩法结算）
 ```
 
-`settlement` **不在** `DEFAULT_EXECUTION_ORDER` 里，由 `src/engine/pipelineExecutor.ts:169-172` 在循环结束后单独 `executeMemoryTask('settlement', ...)` 调用。
+`memory_retrieve_plan` 调用 `executeMemoryPrepareForMain`，在正文之前一次完成：关键词召回（含按本轮输入的字面相关度，见 `src/memory/inputRelevance.ts`）、可选的查询改写与向量召回、热态编译、AI 检索规划（`plannerEnabled` 开启时）与多轮补充，再重新编译；结果直接注入本轮正文。规划失败或超时（90 秒）退回关键词召回并标记降级，不需要补交回合。
 
-另有一条文档未记录的前置路径：每轮正文生成前，`src/engine/useGameEngine.ts:953-961` 会先 `await executeMemoryPrepareForMain(memStore, memCtx)`，一次性完成本地摘要选择 + 向量召回 + 上下文编译；失败仅告警并沿用现有热态记忆。
+检索以前排在正文之后：结果要到下一轮才用，又会被下一轮的发送前准备覆盖，每轮白跑查询改写、检索规划、精排三次调用。`memory_query_rewrite`、`memory_multi_round`、`memory_rerank`、`memory_retrieve_finalize`、`memory_compile` 现已并入发送前检索（`RETIRED_STAGES`），ID 仅为读取旧回合恢复记录而保留，新回合里一开始就是「已跳过」。下面 2.1.4 之后对这些阶段的描述是其内部步骤，不再是独立的管线阶段。
+
+`settlement` **不在** `DEFAULT_EXECUTION_ORDER` 里，由 `src/engine/pipelineExecutor.ts` 在循环结束后单独 `executeMemoryTask('settlement', ...)` 调用。
 
 #### 2.1.1 memory_write 阶段 — 叙事写入
 
@@ -175,9 +167,9 @@ interface CompiledContextSnapshot {
 
 #### 2.1.10 降级机制
 
-只有 **4 个**阶段经 `withDegradationCheck` 包装（`src/engine/useGameEngine.ts:162-165`）：`memory_query_rewrite`、`memory_retrieve_plan`、`memory_multi_round`、`memory_rerank`。write(:159)、summary(:160)、vector(:161)、retrieveFinalize(:166)、compile(:167) 均为裸 `await`。
+只有发送前检索 `memory_retrieve_plan`（`executeMemoryPrepareForMain`）经 `withDegradationCheck` 包装（`src/engine/useGameEngine.ts` 的 `buildMemoryTasks`）；write、summary、vector 均为裸 `await`。发送前检索里的查询改写、检索规划、多轮补充失败时追加的降级标识沿用下面的 task id。
 
-向 `_degradedStages` 追加的标识是 pipeline task id：`'memory_query_rewrite'`（`memoryPipeline.ts:622`）、`'memory_retrieve_plan'`（`:670`）、`'memory_multi_round'`（`:730`）、`'memory_rerank'`（`:787`）；向量召回在正文前准备阶段另有 `'memory_vector'` / `'memory_vector_strict_failure'` 两个标识（`:253` / `:258`）。
+向 `_degradedStages` 追加的标识是 pipeline task id：`'memory_query_rewrite'`、`'memory_retrieve_plan'`；向量召回另有 `'memory_vector'` / `'memory_vector_strict_failure'` 两个标识（均在 `memoryPipeline.ts`）。每轮的 LLM 精排已移除。
 
 包装函数本体如下（`src/engine/useGameEngine.ts:93-105`，与原文档逐字一致）：
 

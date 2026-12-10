@@ -271,7 +271,8 @@ export class FactRegistry {
     if (current === undefined && resolved.via === 'raw' && options.create === false) return { ok: false, reason: `${path} 不存在` };
     const base = Number(current ?? 0);
     if (!Number.isFinite(base)) return { ok: false, reason: `数值路径无效：${resolved.spec ? fill(resolved.spec.label, resolved.params) : path} 当前值不是数字` };
-    let target = base + delta;
+    // 十进制小数相加会留下二进制误差（如 25792.8 显示成 25792.800000000003），保留 6 位小数即可消掉。
+    let target = Math.round((base + delta) * 1e6) / 1e6;
     if (options.min !== undefined && Number.isFinite(options.min)) target = Math.max(options.min, target);
     if (options.max !== undefined && Number.isFinite(options.max)) target = Math.min(options.max, target);
     if (options.strict && resolved.spec) {

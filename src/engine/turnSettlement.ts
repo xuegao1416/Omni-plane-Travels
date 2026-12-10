@@ -9,6 +9,29 @@ import { preserveCombatOwnedState } from '../gameplay/combatRuntime';
 import { advanceWorldClockForTurn, ensureWorldClockOnGameState, formatWorldClock, getTimeSystemFromWorld, resolveTurnTimeAdvance, type WorldClockState } from '../time/worldClock';
 import { GameplayHost, type HostOutcome } from '../core/host';
 import type { ResourceChangeLog } from '../gameplay/settleTurnCycles';
+import { ABSENT_NARRATIVE_LIMIT, demoteAbsentNpcs, npcActivitySignatures } from '../utils/npcHelpers';
+
+/**
+ * 本回合之前最近几轮已完成的正文与回复后的人物活动指纹（旧的在前），
+ * 供回合结算判断哪些「在场」人物早已离开。
+ */
+export function recentTurnActivity(
+  messages: ReadonlyArray<{ id: string; role: string; rawText?: string; snapshot?: unknown }>,
+  currentMessageId: string,
+): Required<Pick<TurnSettlementInput, 'recentNarratives' | 'recentNpcSignatures'>> {
+  const narratives: string[] = [];
+  const signatures: Array<Record<string, string>> = [];
+  for (let index = messages.length - 1; index >= 0 && (narratives.length < ABSENT_NARRATIVE_LIMIT - 1 || signatures.length < ABSENT_NARRATIVE_LIMIT); index--) {
+    const message = messages[index];
+    if (message.role !== 'assistant' || message.id === currentMessageId) continue;
+    const content = narratives.length < ABSENT_NARRATIVE_LIMIT - 1 ? extractContentForPrompt(message.rawText || '').trim() : '';
+    if (content) narratives.unshift(content);
+    if (signatures.length < ABSENT_NARRATIVE_LIMIT && message.snapshot && typeof message.snapshot === 'object') {
+      signatures.unshift(npcActivitySignatures(message.snapshot as GameState));
+    }
+  }
+  return { recentNarratives: narratives, recentNpcSignatures: signatures };
+}
 
 export interface TurnSettlementInput {
   world?: WorldDef;
@@ -21,6 +44,10 @@ export interface TurnSettlementInput {
   modulesDone?: boolean;
   mechanicalTickSettled?: boolean;
   encounter?: import('../gameplay/protocols').CombatEncounterRequest;
+  /** 本回合之前最近几轮的正文，用来判断「在场」人物是否早已离开场景。 */
+  recentNarratives?: string[];
+  /** 本回合之前最近几次回复后的人物活动指纹（旧的在前），见 npcActivitySignatures。 */
+  recentNpcSignatures?: Array<Record<string, string>>;
 }
 
 /** The same deterministic settlement runs after generation and after durable recovery. */
@@ -61,7 +88,7 @@ export function settleAcceptedTurn(state: GameState, input: TurnSettlementInput,
       if (suggestion && suggestion.minutes > 0) {
         const nextClock = advanceWorldClockForTurn(currentClock, clockConfigForTurn, suggestion.minutes, {
           reason: suggestion.reason,
-          source: suggestion.source === 'player-explicit' ? 'local-estimate' : 'ai',
+          source: suggestion.source === 'player-explicit' ? 'local-estimate' : suggestion.source,
           turnId: aiMsgId,
           round,
         });
@@ -71,6 +98,14 @@ export function settleAcceptedTurn(state: GameState, input: TurnSettlementInput,
           settlementManager.setState(stateBeforeClock);
         }
       }
+    }
+  }
+
+  // 连续几次回复都没有动静、正文也没写到的「在场」人物移到「离场」，不再以在场身份进入提示词。
+  if (!internalContinuation && mainContent && input.recentNarratives && input.recentNpcSignatures) {
+    const presenceState = settlementManager.getState();
+    if (demoteAbsentNpcs(presenceState, [...input.recentNarratives, mainContent], input.recentNpcSignatures).length > 0) {
+      settlementManager.setState(presenceState);
     }
   }
 

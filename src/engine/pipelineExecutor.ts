@@ -1,6 +1,6 @@
 // 管线执行器 - 按 executionOrder 顺序/并行执行各模块
 import type { PipelineConfig, PipelineTaskId, PipelineStageResult, PipelineStatus } from './pipelineTypes';
-import { createPipelineStatus, STAGE_LABELS } from './pipelineTypes';
+import { createPipelineStatus, preMainStages, STAGE_LABELS } from './pipelineTypes';
 import type { VariableManager } from './variableManager';
 import type { WorldBookManager } from '../worldbook/index';
 import type { ParsedResponse } from './responseExtractor';
@@ -16,11 +16,11 @@ export interface PipelineCallbacks {
 /** 纯本地操作的阶段 ID（不调用 API，无需限流等待） */
 const LOCAL_ONLY_STAGES = new Set(['memory_retrieve_finalize', 'memory_compile']);
 
-/** 可重试的阶段（需要调用 API 的阶段，本地阶段无需重试） */
+/**
+ * 正文完成后可以单独重试的阶段。发送前检索只服务于当轮正文，正文完成后重试没有意义，所以不在其中。
+ */
 export const RETRYABLE_STAGES = new Set<PipelineTaskId>([
-  'main', 'memory_write', 'memory_summary', 'memory_vector',
-  'memory_query_rewrite', 'memory_retrieve_plan', 'memory_multi_round',
-  'memory_rerank', 'variable',
+  'main', 'memory_write', 'memory_summary', 'memory_vector', 'variable',
   'settlement',
 ]);
 
@@ -39,18 +39,8 @@ export interface MemoryTasks {
   write?: () => Promise<void>;
   /** 摘要保存 */
   summary?: () => Promise<void>;
-  /** 查询改写 */
-  queryRewrite?: () => Promise<void>;
-  /** 检索规划 */
+  /** 发送前检索（关键词召回、语义召回、AI 检索规划与编译），排在正文之前 */
   retrievePlan?: () => Promise<void>;
-  /** 多轮补充 */
-  multiRound?: () => Promise<void>;
-  /** 精排 */
-  rerank?: () => Promise<void>;
-  /** 检索收尾 */
-  retrieveFinalize?: () => Promise<void>;
-  /** 上下文编译 */
-  compile?: () => Promise<void>;
   /** 向量事实提取 */
   vector?: () => Promise<void>;
   /** 调试日志记录器 */
@@ -124,8 +114,14 @@ export class PipelineExecutor {
     if (params.resume) this.resumeTiming();
     this.status.endTime = undefined;
 
+    const beforeMain = preMainStages(config.executionOrder);
     for (const configuredStep of config.executionOrder) {
       this.assertCurrent();
+      // 正文已经生成时补交回合：发送前检索只服务于那次正文，不再重跑。
+      if (params.resume && mainResult && configuredStep.every(id => beforeMain.has(id))) {
+        for (const id of configuredStep) if (this.status.stages[id].status === 'pending') this.updateStage(id, { status: 'skipped', skipped: true });
+        continue;
+      }
       let step = params.resume ? configuredStep.filter(id => !['success', 'skipped'].includes(this.status.stages[id].status)) : configuredStep;
       step = step.filter(id => {
         if ((id === 'variable' && !config.variableEnabled) || (id.startsWith('memory_') && !config.memoryEnabled)) {
@@ -232,18 +228,8 @@ export class PipelineExecutor {
         return this.executeMemoryTask('memory_write', config.memoryEnabled, memoryTasks?.write, memoryTasks?.debugLogger);
       case 'memory_summary':
         return this.executeMemoryTask('memory_summary', config.memoryEnabled, memoryTasks?.summary, memoryTasks?.debugLogger);
-      case 'memory_query_rewrite':
-        return this.executeMemoryTask('memory_query_rewrite', config.memoryEnabled, memoryTasks?.queryRewrite, memoryTasks?.debugLogger);
       case 'memory_retrieve_plan':
         return this.executeMemoryTask('memory_retrieve_plan', config.memoryEnabled, memoryTasks?.retrievePlan, memoryTasks?.debugLogger);
-      case 'memory_multi_round':
-        return this.executeMemoryTask('memory_multi_round', config.memoryEnabled, memoryTasks?.multiRound, memoryTasks?.debugLogger);
-      case 'memory_rerank':
-        return this.executeMemoryTask('memory_rerank', config.memoryEnabled, memoryTasks?.rerank, memoryTasks?.debugLogger);
-      case 'memory_retrieve_finalize':
-        return this.executeMemoryTask('memory_retrieve_finalize', config.memoryEnabled, memoryTasks?.retrieveFinalize, memoryTasks?.debugLogger);
-      case 'memory_compile':
-        return this.executeMemoryTask('memory_compile', config.memoryEnabled, memoryTasks?.compile, memoryTasks?.debugLogger);
       case 'memory_vector':
         return this.executeMemoryTask('memory_vector', config.memoryEnabled, memoryTasks?.vector, memoryTasks?.debugLogger);
       default:

@@ -51,6 +51,13 @@ describe('变量注册表', () => {
     expect(state.玩家.货币资源.主货币.数量).toBe(100);
   });
 
+  test('小数增减不留下二进制误差', () => {
+    const state = baseState();
+    state.玩家.货币资源.主货币.数量 = 25790.6;
+    expect(facts.add(state, 'player.currency', 2.2, 'ai').ok).toBe(true);
+    expect(state.玩家.货币资源.主货币.数量).toBe(25792.8);
+  });
+
   test('物品数量写入自动建档，清零后移除', () => {
     const state = baseState();
     facts.add(state, 'player.items.火把', 2, 'event');

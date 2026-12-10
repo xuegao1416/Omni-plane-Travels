@@ -12,6 +12,19 @@ export interface ChronicleActionResult { applied: boolean; reason?: string }
 const changed = (): ChronicleActionResult => ({ applied: false, reason: '人物事迹或当前旅程已变化，请重新选择记录。' });
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
+
+/**
+ * 人物面板展示与编辑用的事迹列表。
+ * 事迹由每轮正文提取后直接写进人物档案，下面的编辑/合并也以档案为基线；
+ * 玩家认知投影从不同步事迹，所以有档案时以档案为准，只有档案缺失时才回退到投影。
+ */
+export function displayedNpcChronicles(known: object | undefined, truth: object | undefined): string[] {
+  const deeds = (value: object | undefined) => stringList((value as { 人物事迹?: unknown } | undefined)?.人物事迹);
+  return deeds(truth) ?? deeds(known) ?? [];
+}
+
 export function updateCurrentNpcChronicles(host: ChronicleActionHost, npcId: string, chronicles: string[], expectedChronicles?: string[]): ChronicleActionResult {
   if (!host.isCurrent()) return changed();
   const next = host.readState();

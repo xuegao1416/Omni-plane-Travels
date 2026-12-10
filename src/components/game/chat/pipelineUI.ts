@@ -13,7 +13,7 @@ export const STAGE_META: Record<PipelineTaskId, { icon: LucideIcon; color: strin
   memory_summary:         { icon: BookOpen,   color: '#d9b977', desc: '保存 3 类记忆（本层摘要/角色/物品）' },
   memory_vector:          { icon: Database,   color: '#c9a766', desc: '提取长期向量事实' },
   memory_query_rewrite:   { icon: Search,     color: '#a8bfff', desc: '分析用户输入，提取检索关键词' },
-  memory_retrieve_plan:   { icon: ListChecks, color: '#9cb4f4', desc: 'AI 规划需要注入的记忆' },
+  memory_retrieve_plan:   { icon: ListChecks, color: '#9cb4f4', desc: '发送正文前召回记忆，由 AI 规划本轮要注入的内容' },
   memory_multi_round:     { icon: RefreshCw,  color: '#8fa8ea', desc: '多轮补充遗漏的记忆' },
   memory_rerank:          { icon: BarChart3,  color: '#849de0', desc: '精排打分，优化记忆顺序' },
   memory_retrieve_finalize:{ icon: Search,    color: '#7a92d6', desc: '本地匹配 + 去重 + 排序' },
@@ -22,16 +22,11 @@ export const STAGE_META: Record<PipelineTaskId, { icon: LucideIcon; color: strin
   settlement:             { icon: Puzzle,     color: '#fff1c8', desc: '接纳行动结果、时间与玩法消耗' },
 };
 
-/** 阶段执行顺序 */
+/** 阶段执行顺序（已并入发送前检索的旧阶段不再显示，见 RETIRED_STAGES） */
 export const STAGE_ORDER: PipelineTaskId[] = [
+  'memory_retrieve_plan',
   'main',
   'memory_write', 'memory_summary', 'memory_vector',
-  'memory_query_rewrite',
-  'memory_retrieve_plan',
-  'memory_multi_round',
-  'memory_rerank',
-  'memory_retrieve_finalize',
-  'memory_compile',
   'variable',
   'settlement',
 ];

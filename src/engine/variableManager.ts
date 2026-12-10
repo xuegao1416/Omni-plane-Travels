@@ -120,7 +120,12 @@ import {
   ensureNpcChronicleDefaults,
   ensureNpcStructureDefaults,
   createPromptSafeNpcSnapshot,
+  normalizeNpcChronicles,
+  EXTRACTION_VISIBLE_CHRONICLES,
 } from '../utils/npcHelpers';
+
+/** 归一化时被安全忽略的效果（不让整笔事务因此作废）。 */
+const SKIPPED_EFFECT = Symbol('skipped-effect');
 
 /** 安全数值转换 + 区间钳制，防止 NaN 传播 */
 function safeClamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -522,23 +527,52 @@ export class VariableManager {
       const parts = path.split('.');
       return parts[0] === '人物档案' && parts[2] === '关系数据' && parts[3] === '好感度';
     };
+    const clampFavorability = (current: unknown, target: number): number => {
+      const baseline = Number.isFinite(Number(current)) ? Number(current) : 0;
+      return safeClamp(baseline + Math.sign(target - baseline) * Math.min(15, Math.abs(target - baseline)), -100, 100, baseline);
+    };
+    const isChroniclePath = (parts: string[]) => parts[0] === '人物档案' && parts[2] === '人物事迹';
+    const currentChronicles = (npcPath: string): string[] => [
+      ...(chronicleCache.get(`${npcPath}.人物事迹`) ?? normalizeNpcChronicles(get(identityState, `${npcPath}.人物事迹`))),
+    ];
+    const uniqueChronicles = (items: string[]) => items.filter((item, index) => items.indexOf(item) === index);
+    const writeChronicles = (npcPath: string, chronicles: string[]): GameplayEffect => {
+      chronicleCache.set(`${npcPath}.人物事迹`, chronicles);
+      set(identityState, `${npcPath}.人物事迹`, cloneDeep(chronicles));
+      return { set: { path: `${npcPath}.人物事迹`, value: chronicles as unknown as GameplayValue } };
+    };
 
-    const normalizeEffect = (rawEffect: unknown): GameplayEffect | null => {
+    const normalizeEffect = (rawEffect: unknown): GameplayEffect | null | typeof SKIPPED_EFFECT => {
       if (!isRecord(rawEffect)) return null;
       if (isRecord(rawEffect.set)) {
         const path = normalizePath(rawEffect.set.path, 'set', rawEffect.set.value);
         if (!path) return null;
+        const parts = path.split('.');
         let value = rawEffect.set.value as GameplayValue;
         if (isFavorabilityPath(path)) {
-          const current = Number(get(this.state, path));
           const target = Number(value);
           if (!Number.isFinite(target)) return null;
-          const baseline = Number.isFinite(current) ? current : 0;
-          value = safeClamp(baseline + Math.sign(target - baseline) * Math.min(15, Math.abs(target - baseline)), -100, 100, baseline);
+          value = clampFavorability(get(this.state, path), target);
         }
-        if (path.endsWith('.人物事迹') && Array.isArray(value)) {
-          const normalizedItems = value.map(item => String(item ?? '').trim()).filter(Boolean);
-          value = normalizedItems.filter((item, index) => normalizedItems.indexOf(item) === index) as unknown as GameplayValue;
+        if (parts.length === 3 && isChroniclePath(parts) && Array.isArray(value)) {
+          // 快照只展示最近几条事迹：set 只能整理这几条，更早的事迹原样保留。
+          const npcPath = parts.slice(0, 2).join('.');
+          const existing = currentChronicles(npcPath);
+          const hidden = existing.slice(0, Math.max(0, existing.length - EXTRACTION_VISIBLE_CHRONICLES));
+          return writeChronicles(npcPath, uniqueChronicles([...hidden, ...normalizeNpcChronicles(value)]));
+        }
+        if (parts[0] === '人物档案' && parts.length === 2 && isRecord(value) && isRecord(get(identityState, path))) {
+          // 模型重写整个已有档案时，不能借此清掉历史事迹，也不能绕过好感度的单轮上限。
+          const existingNpc = get(identityState, path) as Record<string, unknown>;
+          const rewritten = { ...value } as Record<string, unknown>;
+          const chronicles = uniqueChronicles([...currentChronicles(path), ...normalizeNpcChronicles(rewritten.人物事迹)]);
+          rewritten.人物事迹 = chronicles;
+          const targetFavor = Number(get(rewritten, '关系数据.好感度'));
+          if (isRecord(rewritten.关系数据) && Number.isFinite(targetFavor) && Number.isFinite(Number(get(existingNpc, '关系数据.好感度')))) {
+            rewritten.关系数据 = { ...rewritten.关系数据, 好感度: clampFavorability(get(existingNpc, '关系数据.好感度'), targetFavor) };
+          }
+          value = rewritten as unknown as GameplayValue;
+          chronicleCache.set(`${path}.人物事迹`, chronicles);
         }
         if (path.startsWith('人物档案.')) set(identityState, path, cloneDeep(value));
         return { set: { path, value } };
@@ -580,7 +614,24 @@ export class VariableManager {
       }
       if (isRecord(rawEffect.remove)) {
         const path = normalizePath(rawEffect.remove.path, 'remove');
-        return path ? { remove: { path } } : null;
+        if (!path) return null;
+        const parts = path.split('.');
+        if (isChroniclePath(parts)) {
+          const npcPath = parts.slice(0, 2).join('.');
+          // 整个事迹列表不允许被自动提取删除；只忽略这一条，不连累同一笔里的其他更新。
+          if (parts.length === 3) {
+            console.warn(`[VariableSystem] 已忽略删除 ${npcPath} 的全部人物事迹`);
+            return SKIPPED_EFFECT;
+          }
+          // 下标是模型在快照里看到的那几条的位置，要换算回完整列表的位置再删除。
+          if (parts.length === 4 && /^\d+$/.test(parts[3])) {
+            const existing = currentChronicles(npcPath);
+            const index = Math.max(0, existing.length - EXTRACTION_VISIBLE_CHRONICLES) + Number(parts[3]);
+            if (index >= existing.length) return SKIPPED_EFFECT;
+            return writeChronicles(npcPath, existing.filter((_, position) => position !== index));
+          }
+        }
+        return { remove: { path } };
       }
       if (isRecord(rawEffect.emit)) return rawEffect as GameplayEffect;
       if (isRecord(rawEffect.schedule)) return rawEffect as GameplayEffect;
@@ -593,6 +644,7 @@ export class VariableManager {
       const normalized: GameplayEffect[] = [];
       for (const effect of effects) {
         const next = normalizeEffect(effect);
+        if (next === SKIPPED_EFFECT) continue;
         if (!next) return null;
         normalized.push(next);
       }

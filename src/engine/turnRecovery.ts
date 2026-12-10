@@ -1,5 +1,5 @@
 import type { MemoryPipelineContext } from '../memory/useMemorySystem';
-import { createPipelineStatus, type PipelineConfig } from './pipelineTypes';
+import { createPipelineStatus, preMainStages, type PipelineConfig } from './pipelineTypes';
 import type { PipelineResult } from './pipelineExecutor';
 import type { TurnSettlementInput } from './turnSettlement';
 import { stateFingerprint } from '../utils/stateFingerprint';
@@ -7,7 +7,7 @@ import { stateFingerprint } from '../utils/stateFingerprint';
 const MEMORY_FIELDS = ['floor', 'batchText', 'inputText', 'assistantText', 'recentContext', 'playerName',
   '_queryRewriteResult', '_plannerResult', '_rerankResult', '_selectedEntries', '_selectedVectorFacts',
   '_compiledContext', '_retrievalKeywords', '_semanticQuery', '_finalSelectedTitles', '_candidateList',
-  '_allMemories', '_hitDetails', '_degradedStages', 'resourceState'] as const;
+  '_allMemories', '_hitDetails', '_degradedStages', 'resourceState', 'rawHistoryRounds', '_plannerSelectedIds'] as const;
 
 /** No credentials, AbortSignal, closures or store objects cross the save boundary. */
 export function recoverableMemoryContext(context: Partial<MemoryPipelineContext>): Partial<MemoryPipelineContext> {
@@ -86,6 +86,8 @@ export function readTurnRecovery(value: unknown): TurnRecovery | null {
 }
 
 export function needsTurnRecovery(result: PipelineResult, config: PipelineConfig, settlement: TurnSettlementInput): boolean {
+  // 发送前检索只服务于已经生成的那次正文；它降级或失败不需要补交回合。
+  const beforeMain = preMainStages(config.executionOrder);
   return Boolean(result.mainResult && (!settlement.done || !['success', 'skipped'].includes(result.status.stages.settlement.status)
-    || config.executionOrder.flat().some(id => !['success', 'skipped'].includes(result.status.stages[id].status))));
+    || config.executionOrder.flat().some(id => !beforeMain.has(id) && !['success', 'skipped'].includes(result.status.stages[id].status))));
 }

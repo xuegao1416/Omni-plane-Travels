@@ -139,6 +139,76 @@ export function warnIgnoredNpcPatchUpdate(sourceLabel: string, npcIdentifier: un
 
 // ─── NPC 事迹管理 ─────────────────────────────────────
 
+/** 连续这么多次回复都没有动静的「在场」人物会被移到「离场」（参考实现同样以 3 次回复为限）。 */
+export const ABSENT_NARRATIVE_LIMIT = 3;
+
+/** 这段文字是否写出了这个人物：档案键、去掉 npc_ 前缀的键或姓名。「掌柜」「小二」这类泛称不算。 */
+export function isNpcNamed(id: string, name: unknown, text: string): boolean {
+  if (!text) return false;
+  const bareId = id.replace(/^npc[_-]/i, '').trim();
+  return [id, bareId.length >= 2 ? bareId : '', String(name ?? '')]
+    .map(key => key.trim()).some(key => key.length > 0 && text.includes(key));
+}
+
+/** 变量提取在人物出场时会更新的字段；连续几轮都没变，说明这个人物已经不在戏里。 */
+function npcActivitySignature(npc: NPCData): string {
+  const info = (npc.个人信息 ?? {}) as Partial<NPCData['个人信息']>;
+  // 读档补默认值会把空字段写成「未知」「暂无」，这不算人物有了动静。
+  const field = (value: unknown) => {
+    const text = String(value ?? '').trim();
+    return text === '未知' || text === '暂无' || text === '无' ? '' : text;
+  };
+  const text = JSON.stringify([
+    getNpcCategoryValue(npc), field((npc as unknown as Record<string, unknown>).当前行动), field(info.当前想法), field(info.当前状态), field(info.当前位置),
+    Number(npc.关系数据?.好感度) || 0, Array.isArray(npc.人物事迹) ? npc.人物事迹.length : 0,
+  ]);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  return (hash >>> 0).toString(36);
+}
+
+/** 每个未离场人物的活动指纹，供之后的回合判断谁已经很久没有动静。 */
+export function npcActivitySignatures(state: Pick<GameState, '人物档案'> | undefined): Record<string, string> {
+  const signatures: Record<string, string> = {};
+  for (const [id, npc] of Object.entries(state?.人物档案 ?? {})) {
+    if (npc && typeof npc === 'object' && getNpcCategoryValue(npc) !== '离场') signatures[id] = npcActivitySignature(npc);
+  }
+  return signatures;
+}
+
+/**
+ * 变量提取常常只在人物登场时把分类设为「在场」，人物退场后却忘了改回来，
+ * 结果离开很久的店小二、掌柜仍以「在场」身份进入每轮提示词。
+ * 与参考实现一样按「连续几次回复档案都没有变化」判断：最近 ABSENT_NARRATIVE_LIMIT 次回复里档案没变、
+ * 正文也没写出名字的「在场」人物改为「离场」；重要人物（如同伴）不动。
+ * 不按「掌柜」「小二」这类泛称判断：换了一家店，正文里的小二就是另一个人。
+ *
+ * narratives 是最近几轮正文（含本轮），previousSignatures 是本轮之前几次回复后的活动指纹（旧的在前）。
+ * 直接修改传入的状态，返回被移出场景的人物 ID。
+ */
+export function demoteAbsentNpcs(state: GameState, narratives: readonly string[], previousSignatures: ReadonlyArray<Readonly<Record<string, string>>>): string[] {
+  if (narratives.length < ABSENT_NARRATIVE_LIMIT || previousSignatures.length < ABSENT_NARRATIVE_LIMIT) return [];
+  const window = narratives.slice(-ABSENT_NARRATIVE_LIMIT).join('\n');
+  const history = previousSignatures.slice(-ABSENT_NARRATIVE_LIMIT);
+  const demoted: string[] = [];
+  for (const [id, npc] of Object.entries(state.人物档案 ?? {})) {
+    if (!npc || typeof npc !== 'object' || npc.重要NPC === true) continue;
+    if (getNpcCategoryValue(npc) !== '在场') continue;
+    const signature = npcActivitySignature(npc);
+    if (history.some(signatures => signatures[id] !== signature)) continue;
+    if (isNpcNamed(id, npc.姓名, window)) continue;
+    npc.人物分类 = '离场';
+    demoted.push(id);
+  }
+  return demoted;
+}
+
+/**
+ * 变量提取快照里每个 NPC 只展示最近这么多条事迹。
+ * 自动提取只能整理这几条，更早的事迹模型看不到，也就不能被它覆盖或删除。
+ */
+export const EXTRACTION_VISIBLE_CHRONICLES = 5;
+
 export function normalizeNpcChronicles(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.map(item => String(item ?? '').trim()).filter(Boolean);

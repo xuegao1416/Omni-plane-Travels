@@ -748,21 +748,18 @@ interface PipelineConfig {
 }
 ```
 
-**默认执行顺序**（`src/engine/pipelineTypes.ts:72-82`，共 9 层，**`settlement` 不在其中**）:
+**默认执行顺序**（`src/engine/pipelineTypes.ts`，共 4 层，**`settlement` 不在其中**）:
 
 ```typescript
 export const DEFAULT_EXECUTION_ORDER: PipelineTaskId[][] = [
+  ['memory_retrieve_plan'],                              // 发送前检索，结果注入本轮正文
   ['main'],
   ['memory_write', 'memory_summary', 'memory_vector'],   // 写入阶段并行
-  ['memory_query_rewrite'],
-  ['memory_retrieve_plan'],
-  ['memory_multi_round'],
-  ['memory_rerank'],
-  ['memory_retrieve_finalize'],
-  ['memory_compile'],
   ['variable'],
 ];
 ```
+
+查询改写、多轮补充、精排、检索收尾、上下文编译已并入发送前检索（`RETIRED_STAGES`，见 `docs/spec/02-memory.md`）。`preMainStages()` 给出只为当轮正文服务的阶段：正文已生成后补交回合时跳过它们，它们失败也不触发回合恢复。
 
 **阶段标签** `STAGE_LABELS`（`src/engine/pipelineTypes.ts:85-98`）覆盖全部 12 个阶段，其中 `settlement: '玩法结算'`（`:97`）；`createPipelineStatus`（`:101-120`）在初始化时同样包含 `settlement: { status: 'pending', label: STAGE_LABELS.settlement }`（`:116`）。
 
@@ -772,7 +769,7 @@ export const DEFAULT_EXECUTION_ORDER: PipelineTaskId[][] = [
 execute()
   ├─ 逐层遍历 config.executionOrder（层内并行、层间串行）
   │    ├─ 层内过滤：variable 关闭 / memory 关闭 → 该阶段标记 skipped
-  │    ├─ 纯本地阶段（memory_retrieve_finalize / memory_compile）不限流
+  │    ├─ 补交回合且正文已生成时，跳过只为当轮正文服务的层（发送前检索）
   │    ├─ 含 main 的层：先 executeMain → onMainAccepted → 限流 → 并行跑该层其余任务
   │    └─ 不含 main 的层：整层 Promise.allSettled 并行
   ├─ 层循环结束后：assertCurrent()
@@ -788,7 +785,7 @@ execute()
 - `executeVariable()`（`:290-341`）同样吞掉非 AbortError 异常，注释明确「变量提取失败不应阻断管线，快照仍需保存以保持轮次连续性」。
 - 因此**记忆与变量阶段的失败默认不会中断回合**，只有 `main` 阶段失败会冒泡。旧文档「任一失败 → 抛出异常 → 外部降级处理」的表述不准确。
 
-`RETRYABLE_STAGES`（`:20-25`）列出 10 个可重试阶段，包含 `settlement`（`:24`）；`LOCAL_ONLY_STAGES`（`:17`）为 `memory_retrieve_finalize` 与 `memory_compile`。
+`RETRYABLE_STAGES` 列出正文完成后可单独重试的阶段：`main`、`memory_write`、`memory_summary`、`memory_vector`、`variable`、`settlement`；发送前检索只服务于当轮正文，不在其中。
 
 #### 1.2.2 上下文管理器 — `src/engine/contextManager.ts`
 

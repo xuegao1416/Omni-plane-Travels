@@ -11,6 +11,7 @@ import { eventBus, EVENTS } from './eventBus';
 import { buildVariableExtractionPrompt } from '../utils/prompts';
 import type { ExtractionGameplayContext } from '../utils/prompts/editor-prompts';
 import { findWorldDef } from '../data/worldLoader';
+import { EXTRACTION_VISIBLE_CHRONICLES } from '../utils/npcHelpers';
 import { apiPresetStore } from '../stores/apiPresetStore';
 import { STORAGE_KEYS } from '../config/storageKeys';
 import { buildModuleContextProjection, projectProfessionModuleConfig } from '../gameplay/moduleRuntime/contextRouter';
@@ -164,7 +165,7 @@ export function createVariableExtractionSnapshot(state: GameState, narrativeText
         当前行动: npc.当前行动,
         短期目标: npc.短期目标,
         长期目标: npc.长期目标,
-        人物事迹: Array.isArray(npc.人物事迹) ? npc.人物事迹.slice(-5) : [],
+        人物事迹: Array.isArray(npc.人物事迹) ? npc.人物事迹.slice(-EXTRACTION_VISIBLE_CHRONICLES) : [],
         成长状态: npc.成长状态,
       }).filter(([, value]) => value !== undefined));
       cleanedNpcs[id] = cleaned;

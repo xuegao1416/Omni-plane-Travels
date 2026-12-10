@@ -18,7 +18,7 @@ import { resolveRollbackTarget } from './rollbackTarget';
 import { eventBus, EVENTS } from './eventBus';
 import { v4 as uuid } from 'uuid';
 import type { WorldBookManager } from '../worldbook/index';
-import { sanitizeForContext } from './contextManager';
+import { getContextWindowRounds, sanitizeForContext } from './contextManager';
 import type { GameSave, PlayerProfile } from '../storage/db';
 import { optimizeSnapshots } from '../storage/db';
 import { loadWorldBook, applyWorld } from './worldPersonality';
@@ -32,7 +32,7 @@ import { buildEncounterContext } from './encounterContext';
 import { prepareGameplayState } from '../gameplay/statePreparation';
 import { canRollbackCombat, normalizeGameStateV3, synchronizeV3FeatureFlagsForWorld } from '../gameplay/protocols';
 import { PipelineExecutor, type PipelineResult } from './pipelineExecutor';
-import type { TurnSettlementInput } from './turnSettlement';
+import { recentTurnActivity, type TurnSettlementInput } from './turnSettlement';
 import { readTurnRecovery, recoverableMemoryContext, recoveryVersion, needsTurnRecovery,
   memoryRecoveryVersion as fingerprintMemory, matchesRecoveryVersion, matchesMemoryRecoveryVersion, type TurnRecovery } from './turnRecovery';
 import { TurnOperations, guardTurnMemory, detachTurnMemoryValue } from './turnSafety';
@@ -76,12 +76,6 @@ import {
   executeMemoryWrite,
   executeMemorySummary,
   executeMemoryVector,
-  executeMemoryQueryRewrite,
-  executeMemoryRetrievePlan,
-  executeMemoryMultiRound,
-  executeMemoryRerank,
-  executeMemoryRetrieveFinalize,
-  executeMemoryCompile,
   executeMemoryPrepareForMain,
   buildMemoryBatchText,
 } from '../memory/memoryPipeline';
@@ -111,15 +105,11 @@ function buildMemoryTasks(
 ) {
   if (!memConfig.enabled) return undefined;
   return {
+    // 发送前检索（关键词召回、可选的语义召回、AI 检索规划与编译）在正文之前完成，结果用于本轮正文。
+    retrievePlan: withDegradationCheck(memCtx, '检索规划', () => executeMemoryPrepareForMain(memStore, memCtx)),
     write: async () => { await executeMemoryWrite(memStore, memCtx); },
     summary: async () => { await executeMemorySummary(memStore, memCtx); },
     vector: memConfig.vectorEnabled ? async () => { await executeMemoryVector(memStore, memCtx); } : undefined,
-    queryRewrite: withDegradationCheck(memCtx, '查询改写', () => executeMemoryQueryRewrite(memStore, memCtx)),
-    retrievePlan: withDegradationCheck(memCtx, '检索规划', () => executeMemoryRetrievePlan(memStore, memCtx)),
-    multiRound: withDegradationCheck(memCtx, '多轮补充', () => executeMemoryMultiRound(memStore, memCtx)),
-    rerank: withDegradationCheck(memCtx, '精排', () => executeMemoryRerank(memStore, memCtx)),
-    retrieveFinalize: async () => { await executeMemoryRetrieveFinalize(memStore, memCtx); },
-    compile: async () => { await executeMemoryCompile(memStore, memCtx); },
     debugLogger: (kind: string, message: string) => {
       memStore.appendWriteDebugLog({ kind: `error_${kind}`, message, timestamp: Date.now() });
     },
@@ -855,6 +845,8 @@ export function useGameEngine(
       const memCtx = await buildMemoryContext(round, batchText, userText, recentContext, playerName, apiConfig);
       assertCurrent();
       memCtx.signal = controller.signal;
+      // 正文会带上这些轮次的原文；发送前召回把名额留给原文窗口之外的记忆。
+      memCtx.rawHistoryRounds = getContextWindowRounds(messagesRef.current, round);
 
       // 保存管线上下文（用于重试管线）
       lastPipelineCtxRef.current = { round, userText, aiMsgId, batchText, recentContext, playerName, manager, worldId, saveId, memCtx, pipelineConfig, apiConfig: { ...apiConfig } };
@@ -868,15 +860,7 @@ export function useGameEngine(
         console.warn('[玩法] 回合开始结算失败（不影响正文管线）:', simErr);
       }
 
-      // 正文生成前按本轮输入刷新记忆上下文；不再使用上一轮的检索结果回答当前问题。
-      if (memConfig.enabled) {
-        try {
-          await executeMemoryPrepareForMain(memStore, memCtx);
-        } catch (memoryPrepareError) {
-          assertCurrent();
-          console.warn('[记忆系统] 本轮发送前准备失败，正文将使用现有热态记忆:', memoryPrepareError);
-        }
-      }
+      // 本轮记忆由管线第一步「检索规划」在正文之前按本轮输入准备（见 DEFAULT_EXECUTION_ORDER）。
       assertCurrent();
 
       const combatWorld = getActiveWorldDef();
@@ -903,7 +887,8 @@ export function useGameEngine(
         return bounded.text;
       };
       const settlement: TurnSettlementInput = { world: structuredClone(getActiveWorldDef()), narrativeDecisionRequest,
-        internalContinuation, protectedState: options.combatContinuation?.protectedState, mechanicalTickSettled, done: false };
+        internalContinuation, protectedState: options.combatContinuation?.protectedState, mechanicalTickSettled, done: false,
+        ...recentTurnActivity(messagesRef.current, aiMsgId) };
       const settle = (pipelineResult: PipelineResult) => {
         settleTurnOnce(manager, settlement, pipelineResult, { turnId: aiMsgId, round, userText },
           { variableEnabled: pipelineConfig.variableEnabled, encounter: boundaryEncounter });
@@ -959,8 +944,8 @@ export function useGameEngine(
             worldBookInjection = worldBookRef.current.scanAndBuildInjection(scanHistory, userText);
           }
 
-          // 获取上一次编译的记忆上下文（如果有）
-          const compiledMemoryContext = memStore.lastCompiledContext?.fullText || '';
+          // 本轮发送前检索编译出的记忆上下文；记忆系统关闭时不注入存档里残留的旧编译结果。
+          const compiledMemoryContext = memConfig.enabled ? memStore.lastCompiledContext?.fullText || '' : '';
 
           // 剧情导演只注入未来意图；确定性机械效果单独标为已结算事实。
           const simEngine = getSimulationEngine();
@@ -1429,16 +1414,11 @@ export function useGameEngine(
       const memoryTasks = buildMemoryTasks(memStore, memCtx, memConfig);
       const taskFnMap: Record<string, (() => Promise<void>) | undefined> = {
         settlement: () => completeTurnSettlement({ mainResult: executor.getMainResult(), status: executor.getStatus() }, isCurrent),
+        // 发送前检索只服务于当轮正文，正文完成后不再单独重试。
         ...(memoryTasks ? {
           memory_write: memoryTasks.write,
           memory_summary: memoryTasks.summary,
           memory_vector: memoryTasks.vector,
-          memory_query_rewrite: memoryTasks.queryRewrite,
-          memory_retrieve_plan: memoryTasks.retrievePlan,
-          memory_multi_round: memoryTasks.multiRound,
-          memory_rerank: memoryTasks.rerank,
-          memory_retrieve_finalize: memoryTasks.retrieveFinalize,
-          memory_compile: memoryTasks.compile,
         } : {}),
         variable: async () => {
           const { runTurnVariableExtraction } = await import('./turnVariableExtraction');

@@ -24,10 +24,18 @@ export interface WorldClockTimeOfDayLabel {
   endMinute?: number;
 }
 
+/** 年号更替：从历法第 startYear 年起改称 name（例如元祐 9 年起改称绍圣）。 */
+export interface WorldClockEra {
+  name: string;
+  startYear: number;
+}
+
 export interface WorldClockConfig {
   mode: WorldClockMode;
   calendarName: string;
   eraName: string;
+  /** 可选的年号更替表；第一个更替之前沿用 eraName。 */
+  eras?: WorldClockEra[];
   start: WorldClockDate;
   months: WorldClockMonth[];
   weekdays: string[];
@@ -39,7 +47,8 @@ export interface WorldClockConfig {
 export interface WorldClockAdvanceMetadata {
   minutes: number;
   reason: string;
-  source: 'ai' | 'local-estimate' | 'manual';
+  /** ai：采信模型回执；narrative：按正文的日期、时长或时段锚点推进。 */
+  source: 'ai' | 'narrative' | 'local-estimate' | 'manual';
   turnId?: string;
   round?: number;
 }
@@ -230,7 +239,55 @@ export function normalizeTimeSystemConfig(input?: Partial<WorldClockConfig> | nu
     timeOfDayLabels: normalizeTimeOfDayLabels(source.timeOfDayLabels),
   };
   provisional.start = normalizeDate(provisional, source.start, provisional.start);
+  const eras = normalizeEras(source.eras);
+  if (mode === 'custom' && eras.length > 0) provisional.eras = eras;
   return provisional;
+}
+
+function normalizeEras(raw: unknown): WorldClockEra[] {
+  if (!Array.isArray(raw)) return [];
+  const byYear = new Map<number, WorldClockEra>();
+  for (const item of raw) {
+    const value = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const name = typeof value.name === 'string' ? value.name.trim() : '';
+    const startYear = finiteInt(value.startYear, 0, 0, 999_999);
+    if (name && startYear >= 1) byYear.set(startYear, { name, startYear });
+  }
+  return [...byYear.values()].sort((a, b) => a.startYear - b.startYear).slice(0, 64);
+}
+
+/** 解析世界编辑器里的「年份:年号」列表，例如「9:绍圣, 12:元符」。 */
+export function parseEraChangesText(text: string): WorldClockEra[] {
+  return normalizeEras(String(text ?? '').split(/[,，;；\n]/).map(part => {
+    const match = part.trim().match(/^(\d{1,6})\s*[:：]\s*(.+)$/);
+    return match ? { startYear: Number(match[1]), name: match[2].trim() } : null;
+  }).filter(Boolean));
+}
+
+export function formatEraChangesText(eras: readonly WorldClockEra[] | undefined): string {
+  return (eras ?? []).map(era => `${era.startYear}:${era.name}`).join(', ');
+}
+
+/** 历法第 year 年所在的年号与年号内的年数；没有配置年号更替时返回 null。 */
+function eraForYear(config: WorldClockConfig, year: number): { name: string; year: number } | null {
+  const era = [...(config.eras ?? [])].reverse().find(item => year >= item.startYear);
+  if (era) return { name: era.name, year: year - era.startYear + 1 };
+  return config.eras?.length && config.eraName ? { name: config.eraName, year } : null;
+}
+
+/** 把「绍圣 1年」这类年号纪年换算回历法年份。 */
+function absoluteYearFromEraText(config: WorldClockConfig, text: string): number | undefined {
+  const named = [
+    ...(config.eras ?? []).map(era => ({ name: era.name, offset: era.startYear - 1 })),
+    ...(config.eraName ? [{ name: config.eraName, offset: 0 }] : []),
+  ].sort((a, b) => b.name.length - a.name.length);
+  for (const era of named) {
+    const index = text.indexOf(era.name);
+    if (index < 0) continue;
+    const match = text.slice(index + era.name.length).match(/^\s*(\d{1,6}|元)\s*年/);
+    if (match) return era.offset + (match[1] === '元' ? 1 : Number(match[1]));
+  }
+  return undefined;
 }
 
 function parseDateText(text: string): Partial<WorldClockDate> {
@@ -300,6 +357,7 @@ function parseLegacyCurrent(config: WorldClockConfig, text: string, fallbackInpu
   const formattedDay = text.match(/(?:^|[·・•|\s])第\s*(\d{1,3})\s*日/);
   const parsed: Partial<WorldClockDate> = {
     ...parsedTime,
+    year: config.mode === 'custom' ? absoluteYearFromEraText(config, text) ?? parsedTime.year : parsedTime.year,
     month: namedMonth?.month ?? parsedTime.month,
     day: formattedDay ? Number(formattedDay[1]) : parsedTime.day,
   };
@@ -331,7 +389,7 @@ function normalizeRecentAdvance(raw: unknown): WorldClockAdvanceMetadata | undef
   return {
     minutes: finiteInt(value.minutes, 0, 0, MAX_TIME_ADVANCE_MINUTES),
     reason: typeof value.reason === 'string' ? value.reason.slice(0, 200) : '',
-    source: value.source === 'ai' || value.source === 'manual' ? value.source : 'local-estimate',
+    source: value.source === 'ai' || value.source === 'narrative' || value.source === 'manual' ? value.source : 'local-estimate',
     turnId: typeof value.turnId === 'string' ? value.turnId : undefined,
     round: value.round !== null && value.round !== undefined && Number.isFinite(Number(value.round)) ? Math.trunc(Number(value.round)) : undefined,
   };
@@ -465,11 +523,12 @@ export function formatWorldClock(clockInput: WorldClockState, configInput: World
     : dateToDayNumber(config, current) % config.weekdays.length;
   const weekday = config.weekdays[weekdayIndex] || `第${weekdayIndex + 1}日`;
   const timeOfDay = [...config.timeOfDayLabels].reverse().find(label => current.hour * 60 + current.minute >= label.startMinute)?.name || '';
-  const eraLabel = config.eraName || (config.mode === 'custom' ? config.calendarName : '');
+  const eraYear = eraForYear(config, current.year);
+  const eraLabel = eraYear?.name || config.eraName || (config.mode === 'custom' ? config.calendarName : '');
   const era = eraLabel ? `${eraLabel} ` : '';
   const datePart = config.mode === 'relative'
     ? `${config.calendarName}·第${dateToDayNumber(config, current) - dateToDayNumber(config, config.start) + 1}日`
-    : `${era}${current.year}年·${month}·第${current.day}日`;
+    : `${era}${eraYear?.year ?? current.year}年·${month}·第${current.day}日`;
   return `${datePart} ${String(current.hour).padStart(2, '0')}:${String(current.minute).padStart(2, '0')}·${weekday}${timeOfDay ? `·${timeOfDay}` : ''}`;
 }
 
@@ -553,6 +612,22 @@ const NARRATIVE_PHASE_MINUTES: Record<NarrativeTimePhase, number> = {
   late_night: 1 * 60, dawn: 5 * 60, morning: 8 * 60, noon: 12 * 60,
   afternoon: 14 * 60, dusk: 18 * 60, evening: 19 * 60, night: 21 * 60,
 };
+/**
+ * 各时段能接受的钟点范围（当日分钟，起点大于终点表示跨过午夜）。
+ * 正文只给出时段词时，模型回执落在这个范围内就采信回执，不再强行对齐到时段的锚点钟点。
+ */
+const NARRATIVE_PHASE_WINDOWS: Record<NarrativeTimePhase, [number, number]> = {
+  late_night: [23 * 60, 5 * 60], dawn: [4 * 60, 7 * 60 + 30], morning: [6 * 60, 12 * 60],
+  noon: [11 * 60, 13 * 60 + 30], afternoon: [12 * 60, 18 * 60], dusk: [16 * 60 + 30, 19 * 60 + 30],
+  evening: [17 * 60 + 30, 21 * 60 + 30], night: [19 * 60, 1 * 60],
+};
+/** 没写依据（或只写了「剧情推进」这类空话）的模型回执，只在这个分钟数以内采信；更长的推进仍要依据。 */
+export const UNEVIDENCED_TIME_ADVANCE_LIMIT_MINUTES = 180;
+
+function inPhaseWindow(phase: NarrativeTimePhase, minuteOfDay: number): boolean {
+  const [start, end] = NARRATIVE_PHASE_WINDOWS[phase];
+  return start <= end ? minuteOfDay >= start && minuteOfDay <= end : minuteOfDay >= start || minuteOfDay <= end;
+}
 const NARRATIVE_DAY_PART_PHASES: Record<string, NarrativeTimePhase> = {
   凌晨: 'late_night', 黎明: 'dawn', 破晓: 'dawn', 清晨: 'dawn',
   早晨: 'morning', 早上: 'morning', 上午: 'morning', 中午: 'noon', 正午: 'noon',
@@ -593,7 +668,7 @@ function parseNarrativeNumber(raw: string): number | null {
 }
 
 function durationToMinutes(value: number, unit: string): number {
-  const multiplier = /小时|小時/.test(unit) ? 60 : /天|日/.test(unit) ? 1_440 : /周|週/.test(unit) ? 10_080 : /月/.test(unit) ? 43_200 : 1;
+  const multiplier = /时辰/.test(unit) ? 120 : /刻/.test(unit) ? 15 : /小时|小時/.test(unit) ? 60 : /天|日/.test(unit) ? 1_440 : /周|週/.test(unit) ? 10_080 : /月/.test(unit) ? 43_200 : 1;
   return Math.min(MAX_TIME_ADVANCE_MINUTES, Math.max(1, Math.round(value * multiplier)));
 }
 
@@ -607,7 +682,7 @@ function maskNonCurrentTimeReferences(input: string): string {
   for (const match of [...text.matchAll(quotePattern)].reverse()) {
     if (match.index != null) text = replaceRangeWithSpaces(text, match.index, match.index + match[0].length);
   }
-  const timeHint = /(?:凌晨|黎明|清晨|早晨|上午|中午|正午|午后|下午|傍晚|薄暮|黄昏|晚上|夜晚|深夜|午夜|今晚|昨夜|昨晚|明天|第二天|次日|翌日|隔天|第\s*(?:\d+|[零〇一二两三四五六七八九十百千]+)\s*(?:天|日)|(?:\d+|[零〇一二两三四五六七八九十百千]+)\s*(?:分钟|小时|天|日|周)后|\d{1,6}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*(?:日|号))/;
+  const timeHint = /(?:凌晨|黎明|清晨|早晨|上午|中午|正午|午后|下午|傍晚|薄暮|黄昏|晚上|夜晚|深夜|午夜|今晚|昨夜|昨晚|明天|第二天|次日|翌日|隔天|第\s*(?:\d+|[零〇一二两三四五六七八九十百千]+)\s*(?:天|日)|(?:\d+|[零〇一二两三四五六七八九十百千]+)\s*(?:分钟|小时|天|日|周)后|\d{1,6}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*(?:日|号)|[正冬腊一二三四五六七八九十]{1,2}\s*月\s*(?:初|廿|二?十|三十)?[一二三四五六七八九十])/;
   const clausePattern = /[^。！？!?；;\n]+[。！？!?；;\n]?/g;
   for (const match of [...text.matchAll(clausePattern)].reverse()) {
     if (match.index == null || !timeHint.test(match[0])) continue;
@@ -622,7 +697,99 @@ function maskNonCurrentTimeReferences(input: string): string {
 type NarrativeStrength = 'high' | 'soft';
 interface NarrativeDuration { index: number; end: number; minutes: number; label: string; strength: NarrativeStrength; }
 interface NarrativePhaseCue { index: number; end: number; phase: NarrativeTimePhase; label: string; }
-interface NarrativeAnchor extends TimeAdvanceSuggestion { strength: NarrativeStrength; }
+interface NarrativeAnchor extends TimeAdvanceSuggestion {
+  strength: NarrativeStrength;
+  /** 正文写出的连续时长常常只是本轮的一段（「持续了两天……到了第三天中午」），只能当作下限。 */
+  bound?: 'floor';
+  /** 正文只写了日期、没写钟点：钟点沿用当前时钟，回执落在同一天时以回执为准。 */
+  dayOnly?: boolean;
+}
+
+/** 回执比正文写出的连续时长更长、但多出不到这么久时，采信回执。 */
+const FLOOR_RECEIPT_SLACK_MINUTES = 1_440;
+
+/** 早时段（午夜、黎明、早晨）锚点已经过去这么久，而正文先写了傍晚或夜里，就是跨到了下一天。 */
+const CROSS_MIDNIGHT_PASSED_MINUTES = 180;
+const EARLY_PHASES: ReadonlySet<NarrativeTimePhase> = new Set(['late_night', 'dawn', 'morning']);
+const EVENING_PHASES: ReadonlySet<NarrativeTimePhase> = new Set(['dusk', 'evening', 'night']);
+
+const CHINESE_DATE_PATTERN = /(?:(\d{1,6}|[元〇零一二两三四五六七八九十百千]+)\s*年\s*)?(正|冬|腊|十[一二]?|[一二三四五六七八九])\s*月\s*(初[一二三四五六七八九十]|二十[一二三四五六七八九]?|廿[一二三四五六七八九]?|三十|十[一二三四五六七八九]?|[一二三四五六七八九])\s*(?:日|号)?/g;
+/** 中文日期前出现这些说法时才当作「今天的日期」；「大会定在五月初五」这类没有标记的日期不算。 */
+const CURRENT_DATE_MARKER = /(?:(?:今天|今日|今儿个?|这一?天|这一?日|当天|当日)(?:已经)?(?:是|乃|正是|便是)?|时值|时至|正值|已是|已到了?|到了)\s*$/;
+/** 「定于今年五月初五」「等到了四月二十」说的是将来的日子。 */
+const FUTURE_DATE_MARKER = /(?:定于|定在|将于|将在|约在|约于|约好|届时|等到了?|待到了?|直到了?)\s*(?:今年|明年|来年)?\s*$/;
+/** 没有可换算的年份时，中文日期只在当前时钟之后这么多天内才采信。 */
+const UNYEARED_DATE_WINDOW_DAYS = 45;
+
+function chineseMonthNumber(raw: string): number | null {
+  if (raw === '正') return 1;
+  if (raw === '冬') return 11;
+  if (raw === '腊') return 12;
+  return parseNarrativeNumber(raw);
+}
+
+function chineseDayNumber(raw: string): number | null {
+  return parseNarrativeNumber(raw.replace(/^初/, '').replace(/^廿/, '二十'));
+}
+
+/** 年号或公历纪年能换算成历法年份时返回年份；「公元1094年」这类与自定义历法无关的纪年返回 undefined。 */
+function chineseDateYear(config: WorldClockConfig, yearText: string | undefined, before: string): number | undefined {
+  if (!yearText) return undefined;
+  const value = yearText === '元' ? 1 : parseNarrativeNumber(yearText);
+  if (value == null || !Number.isInteger(value) || value < 1) return undefined;
+  if (config.mode === 'gregorian') return /公元前/.test(before) ? undefined : value;
+  if (config.mode !== 'custom') return undefined;
+  const era = [
+    ...(config.eras ?? []).map(item => ({ name: item.name, offset: item.startYear - 1 })),
+    ...(config.eraName ? [{ name: config.eraName, offset: 0 }] : []),
+  ].sort((a, b) => b.name.length - a.name.length).find(item => before.trimEnd().endsWith(item.name));
+  return era ? era.offset + value : undefined;
+}
+
+/** 正文旁白里「今天是四月二十」「绍圣元年四月二十五日」这类中文日期。 */
+function chineseDateTargets(config: WorldClockConfig, text: string, current: WorldClockDate): Array<{ index: number; end: number; target: WorldClockDate; label: string; hasTime: boolean }> {
+  if (config.mode === 'relative') return [];
+  const targets: Array<{ index: number; end: number; target: WorldClockDate; label: string; hasTime: boolean }> = [];
+  const currentAbsolute = absoluteMinutes(config, current);
+  for (const match of text.matchAll(CHINESE_DATE_PATTERN)) {
+    if (match.index == null) continue;
+    const before = text.slice(Math.max(0, match.index - 8), match.index);
+    if (FUTURE_DATE_MARKER.test(before)) continue;
+    const marked = CURRENT_DATE_MARKER.test(before);
+    if (!marked && !match[1]) continue;
+    const month = chineseMonthNumber(match[2]);
+    const day = chineseDayNumber(match[3]);
+    if (month == null || day == null || month < 1 || month > config.months.length || day < 1) continue;
+    const year = chineseDateYear(config, match[1], before);
+    const candidates = year != null ? [year] : [current.year, current.year + 1];
+    for (const candidateYear of candidates) {
+      if (day > monthDays(config, candidateYear, month)) continue;
+      const target = { year: candidateYear, month, day, hour: current.hour, minute: current.minute };
+      const delta = absoluteMinutes(config, target) - currentAbsolute;
+      if (year == null && (delta < 0 || delta > UNYEARED_DATE_WINDOW_DAYS * 1_440)) continue;
+      targets.push({ index: match.index, end: match.index + match[0].length, target, label: match[0], hasTime: false });
+      break;
+    }
+  }
+  return targets;
+}
+
+/**
+ * 模型回执是否与正文的时段锚点一致：终点落在该时段的钟点范围内，且离锚点不超过半天。
+ * 一致时采信回执的分钟数，避免把「午后」一律对齐到 14:00、「黎明」一律对齐到 05:00。
+ */
+function agreesWithPhaseAnchor(config: WorldClockConfig, clock: WorldClockState, minutes: number, anchor: NarrativeAnchor): boolean {
+  if (!anchor.targetPhase) return false;
+  const start = absoluteMinutes(config, dateAtElapsed(config, clock));
+  const end = start + Math.max(0, minutes);
+  const minuteOfDay = ((end % 1_440) + 1_440) % 1_440;
+  return inPhaseWindow(anchor.targetPhase, minuteOfDay) && Math.abs(end - (start + anchor.minutes)) <= 12 * 60;
+}
+
+function landsOnSameDay(config: WorldClockConfig, clock: WorldClockState, minutes: number, anchorMinutes: number): boolean {
+  const start = absoluteMinutes(config, dateAtElapsed(config, clock));
+  return Math.floor((start + Math.max(0, minutes)) / 1_440) === Math.floor((start + anchorMinutes) / 1_440);
+}
 
 function phaseAnchor(
   config: WorldClockConfig,
@@ -631,6 +798,7 @@ function phaseAnchor(
   requestedDayOffset: number,
   reason: string,
   strength: NarrativeStrength,
+  crossesMidnight = false,
 ): NarrativeAnchor | null {
   const current = dateAtElapsed(config, clock);
   const currentAbsolute = absoluteMinutes(config, current);
@@ -639,8 +807,9 @@ function phaseAnchor(
   let delta = targetAbsolute - currentAbsolute;
   let dayOffset = Math.max(0, requestedDayOffset);
   if (delta <= 0 && requestedDayOffset === 0) {
-    const likelyNextDay = ['late_night', 'dawn', 'morning', 'noon', 'afternoon'].includes(phase)
-      && current.hour >= 18;
+    const likelyNextDay = (['late_night', 'dawn', 'morning', 'noon', 'afternoon'].includes(phase) && current.hour >= 18)
+      // 正文从傍晚、夜里一路写到深夜或天亮，而今天的这个时段早已过去：说的是下一天的深夜或天亮。
+      || (crossesMidnight && delta <= -CROSS_MIDNIGHT_PASSED_MINUTES);
     if (likelyNextDay) {
       delta += 1_440;
       dayOffset = 1;
@@ -669,7 +838,9 @@ function resolveModelTimeAdvance(
     const evidence = suggestion.evidence?.trim() || '';
     const genericEvidence = /^(?:剧情(?:自然)?推进|自然推进|模型判断|整体判断|本轮行动|时间流逝|正常经过)[。.!！]?$/;
     const visibleNarrative = maskNonCurrentTimeReferences(stripTimeAdvanceTags(narrativeText || '').replace(/<[^>]+>/g, '')).trim();
-    if (!evidence || genericEvidence.test(evidence) || !visibleNarrative) return null;
+    if (!visibleNarrative) return null;
+    // 模型常漏写 evidence；短时推进直接采信，否则这些回合的时钟会整轮不动。
+    if ((!evidence || genericEvidence.test(evidence)) && suggestion.minutes > UNEVIDENCED_TIME_ADVANCE_LIMIT_MINUTES) return null;
   }
   const config = normalizeTimeSystemConfig(configInput);
   const clock = normalizeWorldClockState(rawClock, config);
@@ -705,30 +876,66 @@ export function inferNarrativeTimeAdvance(rawText: string, rawClock: WorldClockS
   const text = maskNonCurrentTimeReferences(visibleText);
   if (!text.trim()) return null;
 
-  const exactTargets: Array<{ index: number; target: WorldClockDate; label: string }> = [];
-  const exactDatePattern = /((?:\d{1,6}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*(?:日|号)(?:\s*(?:凌晨|深夜|清晨|早上|上午|中午|正午|下午|傍晚|黄昏|晚上|夜晚)?\s*\d{1,2}\s*(?:点|时)(?:\s*\d{1,2}\s*分)?)?)/g;
+  const phaseCues: NarrativePhaseCue[] = [];
+  // 更鼓（定更≈19 时、二更≈21 时、三四更≈午夜后、五更≈天亮前）要带「天/鼓/梆」或「敲过、已是」等说法，免得把「一更换」当成更次。
+  const watch = (numbers: string) => `(?:${numbers})更(?:天|时分|鼓|梆)|(?:敲(?:过|了|响|的是)?|打(?:过|了)?|已是|已经是|正是|刚过|到了|将近)(?:${numbers})更`;
+  const phasePatterns: Array<[NarrativeTimePhase, RegExp]> = [
+    ['dawn', new RegExp(`凌晨|清晨|破晓|黎明|晨曦(?:初露|浮现)|天边泛白|天色(?:渐渐|逐渐)?亮(?:了|起来)|鸡鸣|晨光(?:已经)?(?:照进|洒入|透入)|${watch('五')}`, 'g')],
+    ['morning', /早晨|一大早|朝阳(?:升起|初升)/g],
+    ['noon', /正午|中午|晌午|日上中天|太阳(?:升至|悬在)头顶/g],
+    ['afternoon', /午后|下午/g],
+    ['dusk', /薄暮|黄昏|暮色(?:降临|四合|渐浓)|夕阳(?:渐渐)?(?:西斜|落下|沉入)|日落|天色(?:渐渐|逐渐)?暗(?:下|了|下来)|影子(?:渐渐)?拉长/g],
+    ['evening', new RegExp(`傍晚|华灯初上|街灯(?:逐一|陆续|纷纷)?亮起|灯火初上|定更|初更|${watch('一')}`, 'g')],
+    ['night', new RegExp(`入夜|夜幕(?:降临|低垂)|夜色(?:笼罩|降临|渐深|深沉|已深)|繁星(?:出现|点点)|月亮(?:升起|爬上)|万家灯火|${watch('二')}`, 'g')],
+    ['late_night', new RegExp(`午夜|子夜|深夜|夜深(?:人静)?|半夜三更|${watch('三|四')}`, 'g')],
+  ];
+  for (const [phase, pattern] of phasePatterns) {
+    for (const match of text.matchAll(pattern)) {
+      if (match.index != null) phaseCues.push({ index: match.index, end: match.index + match[0].length, phase, label: match[0] });
+    }
+  }
+  phaseCues.sort((a, b) => a.index - b.index);
+
+  const current = dateAtElapsed(config, clock);
+  const exactTargets: Array<{ index: number; end: number; target: WorldClockDate; label: string; hasTime: boolean }> = [];
+  const exactDatePattern = /((?:\d{1,6}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*(?:日|号)(\s*(?:凌晨|深夜|清晨|早上|上午|中午|正午|下午|傍晚|黄昏|晚上|夜晚)?\s*\d{1,2}\s*(?:点|时)(?:\s*\d{1,2}\s*分)?)?)/g;
   for (const match of text.matchAll(exactDatePattern)) {
     if (match.index == null) continue;
-    const target = parseLegacyCurrent(config, match[1], dateAtElapsed(config, clock));
-    if (target) exactTargets.push({ index: match.index, target, label: match[0] });
+    const target = parseLegacyCurrent(config, match[1], current);
+    if (target) exactTargets.push({ index: match.index, end: match.index + match[0].length, target, label: match[0], hasTime: Boolean(match[2]) });
   }
   if (config.mode === 'relative') {
     const relativeDayPattern = /第\s*(\d{1,9})\s*(?:日|天)/g;
     for (const match of text.matchAll(relativeDayPattern)) {
       if (match.index == null) continue;
-      const target = parseLegacyCurrent(config, match[0], dateAtElapsed(config, clock));
-      if (target) exactTargets.push({ index: match.index, target, label: match[0] });
+      const target = parseLegacyCurrent(config, match[0], current);
+      if (target) exactTargets.push({ index: match.index, end: match.index + match[0].length, target, label: match[0], hasTime: false });
     }
   }
+  exactTargets.push(...chineseDateTargets(config, text, current));
   if (exactTargets.length > 0) {
     exactTargets.sort((a, b) => a.index - b.index);
     const final = exactTargets[exactTargets.length - 1];
-    const delta = absoluteMinutes(config, final.target) - absoluteMinutes(config, dateAtElapsed(config, clock));
-    if (delta > 0) return { minutes: Math.min(MAX_TIME_ADVANCE_MINUTES, delta), reason: `正文明确时间：${final.label}`, strength: 'high' };
+    // 只写了日期时，用日期之后最后一个时段词定钟点（「今天是四月二十……黄昏」）；没有就沿用当前钟点。
+    const laterPhase = final.hasTime ? undefined : phaseCues.filter(cue => cue.index >= final.end).at(-1);
+    const target = laterPhase
+      ? { ...final.target, hour: laterPhase.phase === 'late_night' ? 23 : Math.floor(NARRATIVE_PHASE_MINUTES[laterPhase.phase] / 60), minute: laterPhase.phase === 'late_night' ? 30 : NARRATIVE_PHASE_MINUTES[laterPhase.phase] % 60 }
+      : final.target;
+    const delta = absoluteMinutes(config, target) - absoluteMinutes(config, current);
+    if (delta > 0) {
+      return {
+        minutes: Math.min(MAX_TIME_ADVANCE_MINUTES, delta),
+        reason: `正文明确时间：${final.label}${laterPhase ? `·${laterPhase.label}` : ''}`,
+        strength: 'high',
+        ...(laterPhase ? { targetPhase: laterPhase.phase } : {}),
+        ...(!final.hasTime && !laterPhase ? { dayOnly: true } : {}),
+      };
+    }
   }
 
   const numberToken = '(?:\\d+(?:\\.\\d+)?|[零〇一二两三四五六七八九十百千]+|半)';
-  const unitToken = '(分钟|分|小时|小時|天|日|周|週|月)';
+  // 单独的「分」不算时长单位：「十分后悔」「十分后怕」里的「十分」是程度副词。
+  const unitToken = '(分钟|小时|小時|时辰|刻钟|刻|天|日|周|週|月)';
   const durations: NarrativeDuration[] = [];
   const durationPatterns = [
     new RegExp(`(${numberToken})\\s*(?:个)?\\s*${unitToken}(?:之后|以后|后|过去)`, 'g'),
@@ -750,7 +957,21 @@ export function inferNarrativeTimeAdvance(rawText: string, rawClock: WorldClockS
       return /(?:又|再|随后|接着|然后|后来|之后|过了)/.test(between) || /(?:后|之后|以后|过去)$/.test(previous.label);
     });
     const minutes = sequential ? durations.reduce((sum, item) => sum + item.minutes, 0) : Math.max(...durations.map(item => item.minutes));
-    return { minutes: Math.min(MAX_TIME_ADVANCE_MINUTES, minutes), reason: `正文明确连续时长：${durations.map(item => item.label).slice(-3).join('、')}`, evidence: '明确经过的连续时长', strength: 'high' };
+    const reason = `正文明确连续时长：${durations.map(item => item.label).slice(-3).join('、')}`;
+    // 时长之后正文又写到了更晚的时段（「两个时辰后……黄昏时分……夜色笼罩」）：本轮至少走到那个时段。
+    const lastDuration = durations[durations.length - 1];
+    const laterCues = phaseCues.filter(cue => cue.index >= lastDuration.end);
+    const laterPhase = laterCues.at(-1);
+    if (laterPhase) {
+      const afterDurations = { ...clock, elapsedMinutes: clock.elapsedMinutes + minutes };
+      const crossesMidnight = EARLY_PHASES.has(laterPhase.phase) && laterCues.some(cue => cue.index < laterPhase.index
+        && (EVENING_PHASES.has(cue.phase) || (cue.phase === 'late_night' && laterPhase.phase !== 'late_night')));
+      const extension = phaseAnchor(config, afterDurations, laterPhase.phase, 0, reason, 'high', crossesMidnight);
+      if (extension && extension.minutes < 1_440) {
+        return { minutes: Math.min(MAX_TIME_ADVANCE_MINUTES, minutes + extension.minutes), reason: `${reason}，之后到${laterPhase.label}`, targetPhase: laterPhase.phase, evidence: '明确经过的连续时长', strength: 'high', bound: 'floor' };
+      }
+    }
+    return { minutes: Math.min(MAX_TIME_ADVANCE_MINUTES, minutes), reason, evidence: '明确经过的连续时长', strength: 'high', bound: 'floor' };
   }
 
   const dayPartWords = '凌晨|黎明|破晓|深夜|午夜|子夜|清晨|早晨|早上|上午|中午|正午|午后|下午|傍晚|薄暮|黄昏|晚上|入夜|夜晚';
@@ -762,24 +983,6 @@ export function inferNarrativeTimeAdvance(rawText: string, rawClock: WorldClockS
     const explicitDay = 1;
     nextDayCues.push({ index: match.index, phase: NARRATIVE_DAY_PART_PHASES[dayWord] || 'morning', label: match[0], dayOffset: explicitDay });
   }
-
-  const phaseCues: NarrativePhaseCue[] = [];
-  const phasePatterns: Array<[NarrativeTimePhase, RegExp]> = [
-    ['dawn', /凌晨|清晨|破晓|黎明|晨曦(?:初露|浮现)|天边泛白|天色(?:渐渐|逐渐)?亮(?:了|起来)|鸡鸣|晨光(?:已经)?(?:照进|洒入|透入)/g],
-    ['morning', /早晨|一大早|朝阳(?:升起|初升)/g],
-    ['noon', /正午|中午|晌午|日上中天|太阳(?:升至|悬在)头顶/g],
-    ['afternoon', /午后|下午/g],
-    ['dusk', /薄暮|黄昏|暮色(?:降临|四合|渐浓)|夕阳(?:渐渐)?(?:西斜|落下|沉入)|日落|天色(?:渐渐|逐渐)?暗(?:下|了|下来)|影子(?:渐渐)?拉长/g],
-    ['evening', /傍晚|华灯初上|街灯(?:逐一|陆续|纷纷)?亮起|灯火初上/g],
-    ['night', /入夜|夜幕(?:降临|低垂)|夜色(?:笼罩|降临|渐深)|繁星(?:出现|点点)|月亮(?:升起|爬上)|万家灯火/g],
-    ['late_night', /午夜|子夜|深夜|夜深(?:人静)?/g],
-  ];
-  for (const [phase, pattern] of phasePatterns) {
-    for (const match of text.matchAll(pattern)) {
-      if (match.index != null) phaseCues.push({ index: match.index, end: match.index + match[0].length, phase, label: match[0] });
-    }
-  }
-  phaseCues.sort((a, b) => a.index - b.index);
   nextDayCues.sort((a, b) => a.index - b.index);
 
   const lastNextDay = nextDayCues[nextDayCues.length - 1];
@@ -794,11 +997,15 @@ export function inferNarrativeTimeAdvance(rawText: string, rawClock: WorldClockS
   const napWake = /(?:午睡|小憩|打盹)[^。！？!?\n]{0,12}(?:醒来|睡醒)/.test(text);
   const incompleteSleep = /(?:准备|打算|无法|不能|尚未|未曾|没有|没能|还没)[^。！？!?\n]{0,8}(?:睡下|入睡|就寝|睡觉)/.test(text);
   const overnight = !napWake && !incompleteSleep && /(?:一夜|过夜|睡下|入睡|就寝|睡梦中醒来|一觉醒来|天亮)/.test(text);
+  // 时钟已经在午前时，这一夜已经过去，过夜描写不再额外加一天（否则天亮时分会被推到第二天的天亮）。
+  const nightAhead = overnight && dateAtElapsed(config, clock).hour >= 12;
   if (lastPhase) {
-    const anchor = phaseAnchor(config, clock, lastPhase.phase, overnight ? 1 : 0, `正文场景锚点：${lastPhase.label}`, 'high');
+    const crossesMidnight = EARLY_PHASES.has(lastPhase.phase) && phaseCues.some(cue => cue.index < lastPhase.index
+      && (EVENING_PHASES.has(cue.phase) || (cue.phase === 'late_night' && lastPhase.phase !== 'late_night')));
+    const anchor = phaseAnchor(config, clock, lastPhase.phase, nightAhead ? 1 : 0, `正文场景锚点：${lastPhase.label}`, 'high', crossesMidnight);
     if (anchor) return anchor;
   }
-  if (overnight) {
+  if (nightAhead) {
     const anchor = phaseAnchor(config, clock, 'morning', 1, '正文完成过夜并醒来', 'high');
     if (anchor) return anchor;
   }
@@ -837,10 +1044,20 @@ export function resolveTurnTimeAdvance(input: {
   clock: WorldClockState;
   config: WorldClockConfig;
 }): ResolvedTimeAdvance | null {
-  const narrative = inferNarrativeTimeAdvance(input.narrativeText, input.clock, input.config);
-  if (narrative?.strength === 'high') return { minutes: narrative.minutes, reason: narrative.reason, targetPhase: narrative.targetPhase, dayOffset: narrative.dayOffset, evidence: narrative.evidence, source: 'narrative' };
+  const config = normalizeTimeSystemConfig(input.config);
+  const clock = normalizeWorldClockState(input.clock, config);
+  const narrative = inferNarrativeTimeAdvance(input.narrativeText, clock, config);
   const parsedAi = parseTimeAdvance(input.rawResponse);
-  const ai = parsedAi ? resolveModelTimeAdvance(parsedAi, input.clock, input.config, input.narrativeText) : null;
+  const ai = parsedAi ? resolveModelTimeAdvance(parsedAi, clock, config, input.narrativeText) : null;
+  if (narrative?.strength === 'high') {
+    // 正文写明的日期与连续时长优先；只有时段词（午后、黎明、第二天……）时，回执落在该时段内就采信回执。
+    if (ai && agreesWithPhaseAnchor(config, clock, ai.minutes, narrative)) return { ...ai, source: 'ai' };
+    // 正文里的连续时长只是下限：回执更长、多出不到一天时，回执算的是整轮。
+    if (ai && narrative.bound === 'floor' && ai.minutes >= narrative.minutes && ai.minutes - narrative.minutes <= FLOOR_RECEIPT_SLACK_MINUTES) return { ...ai, source: 'ai' };
+    // 正文只写了日期：回执落在那一天时，钟点以回执为准。
+    if (ai && narrative.dayOnly && landsOnSameDay(config, clock, ai.minutes, narrative.minutes)) return { ...ai, source: 'ai' };
+    return { minutes: narrative.minutes, reason: narrative.reason, targetPhase: narrative.targetPhase, dayOffset: narrative.dayOffset, evidence: narrative.evidence, source: 'narrative' };
+  }
   if (ai) return { ...ai, source: 'ai' };
   if (narrative) return { minutes: narrative.minutes, reason: narrative.reason, source: 'narrative' };
   return null;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createDefaultGameState } from '../../../../schema/variables';
-import { mergeCurrentNpcChronicles, updateCurrentNpcChronicles } from './chronicleActions';
+import { displayedNpcChronicles, mergeCurrentNpcChronicles, updateCurrentNpcChronicles } from './chronicleActions';
 
 function fixture() {
   let state = createDefaultGameState();
@@ -46,4 +46,17 @@ test('NPC merge accepts against latest state and preserves unrelated changes', a
   expect(f.state.人物档案.npc.人物事迹).toEqual(['summary', 'three']);
   expect(f.state.玩家.姓名).toBe('new player');
   expect(f.commits).toBe(1);
+});
+
+test('人物面板按人物档案展示事迹，玩家认知投影缺少事迹时不再显示为空', () => {
+  const f = fixture();
+  // 玩家认知投影只同步外貌、在场等公开字段，从不包含事迹。
+  const known = { 姓名: 'NPC', 人物分类: '在场' };
+  const shown = displayedNpcChronicles(known, f.state.人物档案.npc);
+  expect(shown).toEqual(['one', 'two', 'three']);
+  // 以展示的列表为基线新增一条，能通过「事迹未变化」校验并写回档案。
+  expect(updateCurrentNpcChronicles(f.host, 'npc', [...shown, 'four'], shown).applied).toBe(true);
+  expect(f.state.人物档案.npc.人物事迹).toEqual(['one', 'two', 'three', 'four']);
+  // 档案里已删除的 NPC 才回退到投影。
+  expect(displayedNpcChronicles({ 人物事迹: ['legacy'] }, undefined)).toEqual(['legacy']);
 });

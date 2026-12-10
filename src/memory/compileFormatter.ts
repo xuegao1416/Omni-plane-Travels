@@ -105,10 +105,21 @@ function selectHotThreads(threads: NarrativeThread[], limit: number): NarrativeT
   }).slice(0, limit);
 }
 
-function selectHotRelations(edges: NarrativeRelationEdge[], limit: number, currentLocation?: string): NarrativeRelationEdge[] {
+/** 两端都在当前场景里的关系最贴近眼前剧情；否则热态层会被几十轮前的高置信关系长期占满。 */
+function presenceScore(item: { sourceEntityId: string; targetEntityId: string }, present: ReadonlySet<string>): number {
+  return present.has(item.sourceEntityId) && present.has(item.targetEntityId) ? 1 : 0;
+}
+
+function relationRound(item: { validFromRound?: number | null }): number {
+  return Number(item.validFromRound ?? 0) || 0;
+}
+
+function selectHotRelations(edges: NarrativeRelationEdge[], limit: number, currentLocation?: string, present: ReadonlySet<string> = new Set()): NarrativeRelationEdge[] {
   return [...edges]
     .filter(e => (e.status === 'active' || e.status === 'changed') && e.conflictStatus !== 'superseded' && e.conflictStatus !== 'rejected' && e.validUntilRound == null)
     .sort((a, b) => {
+      const presence = presenceScore(b, present) - presenceScore(a, present);
+      if (presence !== 0) return presence;
       // 当前地点的关系优先
       const aLoc = a.locationScope === currentLocation ? 1 : 0;
       const bLoc = b.locationScope === currentLocation ? 1 : 0;
@@ -117,15 +128,17 @@ function selectHotRelations(edges: NarrativeRelationEdge[], limit: number, curre
       const aStatus = a.status === 'active' ? 1 : 0;
       const bStatus = b.status === 'active' ? 1 : 0;
       if (aStatus !== bStatus) return bStatus - aStatus;
-      return (b.strength ?? 0) - (a.strength ?? 0);
+      return (b.strength ?? 0) - (a.strength ?? 0) || relationRound(b) - relationRound(a) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     })
     .slice(0, limit);
 }
 
-function selectHotRelationNetwork(items: NarrativeRelationNetworkItem[], limit: number, currentLocation?: string): NarrativeRelationNetworkItem[] {
+function selectHotRelationNetwork(items: NarrativeRelationNetworkItem[], limit: number, currentLocation?: string, present: ReadonlySet<string> = new Set()): NarrativeRelationNetworkItem[] {
   return [...items]
     .filter(i => (i.status === 'active' || i.status === 'changed') && i.conflictStatus !== 'superseded' && i.conflictStatus !== 'rejected' && i.validUntilRound == null)
     .sort((a, b) => {
+      const presence = presenceScore(b, present) - presenceScore(a, present);
+      if (presence !== 0) return presence;
       // 当前地点的关系优先
       const aLoc = a.locationScope === currentLocation ? 1 : 0;
       const bLoc = b.locationScope === currentLocation ? 1 : 0;
@@ -134,7 +147,8 @@ function selectHotRelationNetwork(items: NarrativeRelationNetworkItem[], limit: 
       const aStatus = a.status === 'active' ? 1 : 0;
       const bStatus = b.status === 'active' ? 1 : 0;
       if (aStatus !== bStatus) return bStatus - aStatus;
-      return (b.confidence ?? 0) - (a.confidence ?? 0) || (b.strength ?? 0) - (a.strength ?? 0);
+      return (b.confidence ?? 0) - (a.confidence ?? 0) || (b.strength ?? 0) - (a.strength ?? 0)
+        || relationRound(b) - relationRound(a) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     })
     .slice(0, limit);
 }
@@ -150,10 +164,15 @@ function selectHotEntities(entities: NarrativeEntityCard[], limit: number): Narr
   return [...entities].filter(e => e.conflictStatus !== 'superseded' && e.conflictStatus !== 'rejected' && e.validUntilRound == null).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, limit);
 }
 
-function selectFocused<T>(items: T[], keywords: string[], limit: number, excludeIds: Set<string>, getSearchText: (item: T) => string, getId: (item: T) => string): T[] {
+/** 被新版本取代、被驳回或已失效的旧版本只是历史，不能当作当前事实注入正文。 */
+function isCurrentFact(item: { conflictStatus?: string; validUntilRound?: number | null }): boolean {
+  return item.conflictStatus !== 'superseded' && item.conflictStatus !== 'rejected' && item.validUntilRound == null;
+}
+
+function selectFocused<T extends { conflictStatus?: string; validUntilRound?: number | null }>(items: T[], keywords: string[], limit: number, excludeIds: Set<string>, getSearchText: (item: T) => string, getId: (item: T) => string): T[] {
   if (keywords.length === 0 || limit <= 0) return [];
   return items
-    .filter(item => !excludeIds.has(getId(item)))
+    .filter(item => isCurrentFact(item) && !excludeIds.has(getId(item)))
     .map(item => ({ item, hits: countKeywordHits(getSearchText(item), keywords) }))
     .filter(s => s.hits > 0)
     .sort((a, b) => b.hits - a.hits)
@@ -293,8 +312,11 @@ export function formatRuntimeToCompiledText(
   }
 
   const currentLocation = runtime.sceneAnchor?.locationLabel || '';
+  const presentEntities = new Set((Array.isArray(runtime.sceneAnchor?.presentEntities) ? runtime.sceneAnchor.presentEntities : [])
+    .map(name => String(name ?? '').trim())
+    .filter(Boolean));
 
-  const hotRelations = selectHotRelations(runtime.relationEdges, budget.hotRelationLimit, currentLocation);
+  const hotRelations = selectHotRelations(runtime.relationEdges, budget.hotRelationLimit, currentLocation, presentEntities);
   if (hotRelations.length > 0) {
     const text = hotRelations.map(formatRelationLine).join('\n');
     const trimmed = trimToTokenBudget(text, budget.relations);
@@ -303,7 +325,7 @@ export function formatRuntimeToCompiledText(
     hotIds.relations = hotRelations.map(r => r.id);
   }
 
-  const hotNetwork = selectHotRelationNetwork(runtime.relationNetwork, budget.hotRelationLimit, currentLocation);
+  const hotNetwork = selectHotRelationNetwork(runtime.relationNetwork, budget.hotRelationLimit, currentLocation, presentEntities);
   if (hotNetwork.length > 0) {
     const text = hotNetwork.map(formatRelationNetworkLine).join('\n');
     const trimmed = trimToTokenBudget(text, budget.relationNetwork);

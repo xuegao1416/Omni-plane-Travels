@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { FormState } from './types';
-import { inferWorldClockConfig,type WorldClockConfig,type WorldClockDate } from '../../../time/worldClock';
+import { formatEraChangesText,inferWorldClockConfig,parseEraChangesText,type WorldClockConfig,type WorldClockDate } from '../../../time/worldClock';
 import { ALL_WORLD_ICONS } from '@/components/shared/worldIcons';
 import ModuleSelector from '../ModuleSelector';
 import { StatModuleEditor } from '../moduleEditors/StatModuleEditor';
@@ -71,6 +71,7 @@ export function ManualEditForm({
     const inferred = inferWorldClockConfig({ timeSpeed });
     update({ timeSpeed, timeSystem: { ...timeSystem, defaultTurnMinutes: inferred.defaultTurnMinutes } });
   };
+  const eraText = formatEraChangesText(timeSystem.eras);
   const monthText = Array.isArray(timeSystem.months)
     ? timeSystem.months.map(month => `${month.name}:${month.days}`).join(', ')
     : '';
@@ -184,6 +185,8 @@ export function ManualEditForm({
               <div className="world-form-group"><label>星期名称（逗号分隔）</label><input value={Array.isArray(timeSystem.weekdays) ? timeSystem.weekdays.join(', ') : ''} onChange={e => updateTimeSystem({ weekdays: e.target.value.split(/[,，]/).map(item => item.trim()).filter(Boolean) })} placeholder="星期日, 星期一, ..." /></div>
             </div>
             <div className="world-form-group"><label>月份与天数（名称:天数，逗号分隔）</label><input value={monthText} onChange={e => updateTimeSystem({ months: parseMonths(e.target.value) })} placeholder="春月:30, 夏月:30, 秋月:30, 冬月:30" /></div>
+            {/* 失焦时再解析：输入到一半（如「9:」）时不能把内容清掉。 */}
+            {timeSystem.mode === 'custom' && <div className="world-form-group"><label>年号更替（起始年份:年号，逗号分隔）</label><input key={eraText} defaultValue={eraText} onBlur={e => updateTimeSystem({ eras: parseEraChangesText(e.target.value) })} placeholder="9:绍圣, 12:元符" /></div>}
           </div>
         </details>
       </div>}
