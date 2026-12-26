@@ -2,6 +2,7 @@
 import { v4 as uuid } from 'uuid';
 import type { PresetPack, PresetPromptEntry } from '@/data/builtinPresets';
 import type { RegexScript } from '@/utils/regexScripts';
+import { worldBookAnchor } from '../worldbook/positions';
 export { downloadJSON } from './download';
 
 // ─── 导出 ───
@@ -186,7 +187,7 @@ function parsePrompts(raw: unknown, preserveEmptyPrompts = false): PresetPromptE
         ? { injectionDepth: (p.injectionDepth ?? p.injection_depth) as number } : {}),
       ...(isStr(p.injectionLabel) ? { injectionLabel: p.injectionLabel } : {}),
     }))
-    .filter(p => preserveEmptyPrompts || p.content); // 默认过滤 Tavern 空槽；昆仑显式保留可编辑空提示词
+    .filter(p => preserveEmptyPrompts || p.content || worldBookAnchor(p.identifier)); // 空的 AN / EM 槽也能定位世界书
 }
 
 /** 外部排序表同时决定启用状态；支持旧字符串数组与当前酒馆对象数组。 */

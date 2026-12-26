@@ -14,8 +14,11 @@
 }
 .settings-screen__frame { width: min(1180px, 100%); height: min(860px, calc(100dvh - 36px)); animation: pk-dialog-in .42s var(--pk-spring); }
 .settings-screen__frame > .dawn-frame-v4__content {
-  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
   padding: calc(var(--pk-rail) + 6px);
+}
+.settings-screen--mobile .settings-screen__frame > .dawn-frame-v4__content {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
 /* Header: back button, centred engraved title */

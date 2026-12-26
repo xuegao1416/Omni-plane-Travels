@@ -129,13 +129,14 @@ function buildRequestBody(config: ApiConfig, messages: Message[], options: Reque
       content: substituteToolName(message.content, tool.name),
     })));
     const descriptionParts = [tool.description.trim()];
-    if (tool.controlPrompt) {
-      const controlPrompt = messages.filter(message => message.role === 'system')
-        .map(message => message.content.trim()).filter(Boolean).join('\n\n');
+    // 只有正文请求的首条 system 是控制提示。聊天中的 system 可能是指定深度的世界书。
+    const hasControl = messages[0]?.role === 'system';
+    if (tool.controlPrompt && hasControl) {
+      const controlPrompt = messages[0].content.trim();
       if (controlPrompt) descriptionParts.push('【Control Prompt】\n' + controlPrompt);
     }
     if (tool.relocateContext) {
-      const relocatedContext = messages.filter(message => message.role !== 'system')
+      const relocatedContext = messages.slice(hasControl ? 1 : 0)
         .map(message => message.content.trim()
           ? '[' + message.role + ']\n' + message.content.trim()
           : '')

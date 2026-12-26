@@ -7,6 +7,7 @@ import { waitForRateLimit } from '../api/rateLimiter';
 import { abortableDelay } from '../utils/abortableDelay';
 import type { MemoryPipelineContext } from './useMemorySystem';
 import type {
+  MemoryEntry,
   NarrativeMemoryRuntime, VectorMemoryItem,
   NarrativeArchiveCard,
   NarrativeConflictJudgeResult,
@@ -15,6 +16,8 @@ import { cosineSimilarity, normalizeVectorFact } from './vectorUtils';
 import { createEmbeddingClient, resolveEmbeddingEndpoint } from './embeddingRuntime';
 import { normalizeProvenance } from './normalize';
 import { collectMemoryEntries } from './memoryCandidates';
+import { inputRelevanceScorer } from './inputRelevance';
+import { resolveThreadUpsertTarget } from './threadDedupe';
 import {
   parseNarrativePayload,
   parseNarrativeArrayPayload,
@@ -23,7 +26,6 @@ import {
   parseNarrativeRetrievePlannerResult,
   parseNarrativeConflictJudgeResult,
   parseVectorQueryRewriteResult,
-  parseRerankResult,
 } from './narrativeParsers';
 
 type MemoryStore = ReturnType<typeof import('./memoryStore').useMemoryStore.getState>;
@@ -48,14 +50,24 @@ function extractQueryTerms(inputText: string, recentContext = ''): string[] {
   return [...new Set(terms)].slice(0, 24);
 }
 
+/** 按轮记录的剧情条目；它们描述的那一轮如果已经以原文发送，再召回就是重复。 */
+const PER_ROUND_ENTRY_TYPES = new Set<MemoryEntry['type']>(['player', 'otherCharacter', 'item', 'event']);
+
 function selectSummaryEntriesForCurrentTurn(
   entries: MemoryPipelineContext['_selectedEntries'],
   inputText: string,
   recentContext: string,
   limit: number,
+  rawHistoryRounds: readonly number[] = [],
+  playerName = '',
 ) {
   const query = `${inputText}\n${recentContext.slice(-800)}`.toLowerCase();
-  return [...(entries ?? [])]
+  const rawRounds = new Set(rawHistoryRounds);
+  // 原文窗口里的轮次已经完整发送，名额留给窗口之外、模型看不到原文的旧剧情。
+  const eligible = [...(entries ?? [])].filter(entry => !(PER_ROUND_ENTRY_TYPES.has(entry.type) && rawRounds.has(entry.sourceFloor)));
+  // 玩家这轮直接问到的人和事（「李秋水」「冰窖」）按字面相关度加分，否则长标题、长地名式的关键词永远对不上。
+  const relevance = inputRelevanceScorer(eligible, inputText, playerName);
+  return eligible
     .map(entry => {
       const keywordHits = entry.keywords.filter(keyword => {
         const normalized = String(keyword ?? '').trim().toLowerCase();
@@ -63,7 +75,7 @@ function selectSummaryEntriesForCurrentTurn(
       }).length;
       const title = entry.title.trim().toLowerCase();
       const titleHit = title.length >= 2 && query.includes(title) ? 2 : 0;
-      return { entry, score: keywordHits * 3 + titleHit };
+      return { entry, score: keywordHits * 3 + titleHit + relevance(entry) };
     })
     .filter(item => item.score > 0)
     .sort((a, b) => b.score - a.score || b.entry.savedAt - a.entry.savedAt)
@@ -141,9 +153,11 @@ async function recallVectorFacts(memStore: MemoryStore, ctx: MemoryPipelineConte
     memStore.setVectorMemory(vectors);
   }
 
+  // 有查询改写结果时用改写后的语义查询，否则用原始输入。
+  const baseQuery = ctx._semanticQuery?.trim() || ctx.inputText;
   const queryText = config.vectorRetrieveUseContextQuery
-    ? `${ctx.inputText}\n${ctx.recentContext.slice(-1000)}`
-    : ctx.inputText;
+    ? `${baseQuery}\n${ctx.recentContext.slice(-1000)}`
+    : baseQuery;
   const [queryEmbedding] = await embeddingClient.embed([queryText], { signal: ctx.signal });
   ctx.signal?.throwIfAborted();
   if (!queryEmbedding) return;
@@ -227,9 +241,20 @@ export async function callMemoryAI(
   }
 }
 
+/** 只有配置并启用了向量库时才走语义检索（查询改写 + 向量召回），与参考实现一致。 */
+function semanticRecallEnabled(memStore: MemoryStore): boolean {
+  const config = memStore.config;
+  if (!config.vectorEnabled || !config.semanticRetrieveEnabled || memStore.vectorMemory.length === 0) return false;
+  return config.vectorRuntime === 'local' || Boolean(resolveEmbeddingEndpoint(config) && config.vectorApiModel.trim());
+}
+
 /**
- * 正文生成前的本轮记忆准备。
- * 本地关键词召回始终可用；玩家配置真实 embedding 后再叠加语义召回。
+ * 正文生成前的本轮记忆准备（发送前检索）。
+ * 1. 本地关键词召回，跳过已随正文发送原文的轮次；
+ * 2. 配置了向量库时，再做查询改写与语义召回；
+ * 3. 先编译一次：检索规划关闭或失败时，正文仍拿到完整的热态记忆与关键词召回；
+ * 4. 启用检索规划时，由 AI 从原文窗口之外的候选里挑出本轮必须知道的记忆，再重新编译。
+ * 这些结果只服务于本轮正文；正文之后不再重复检索。
  */
 export async function executeMemoryPrepareForMain(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
   if (!memStore.config.enabled) return;
@@ -241,24 +266,44 @@ export async function executeMemoryPrepareForMain(memStore: MemoryStore, ctx: Me
     ctx.inputText,
     ctx.recentContext,
     memStore.config.compiler.rerankSelectedTotalLimit,
+    ctx.rawHistoryRounds,
+    ctx.playerName,
   );
+  ctx._plannerResult = undefined;
+  ctx._plannerSelectedIds = [];
+  ctx._finalSelectedTitles = [];
+  ctx._selectedVectorFacts = undefined;
+  ctx._semanticQuery = undefined;
 
-  try {
-    await recallVectorFacts(memStore, ctx);
-  } catch (error) {
-    ctx.signal?.throwIfAborted();
-    if (error instanceof Error && error.name === 'AbortError') throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    if (!memStore.config.retrieval.vectorFallbackEnabled) {
-      ctx._degradedStages = [...(ctx._degradedStages || []), 'memory_vector_strict_failure'];
-      throw error;
+  if (semanticRecallEnabled(memStore)) {
+    await executeMemoryQueryRewrite(memStore, ctx);
+    try {
+      await recallVectorFacts(memStore, ctx);
+    } catch (error) {
+      ctx.signal?.throwIfAborted();
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!memStore.config.retrieval.vectorFallbackEnabled) {
+        ctx._degradedStages = [...(ctx._degradedStages || []), 'memory_vector_strict_failure'];
+        throw error;
+      }
+      memStore.appendRetrieveDebugLog({ kind: 'vector_recall', message, mode: 'error' });
+      console.warn('[向量召回] 失败，已降级为本地关键词记忆:', message);
+      ctx._degradedStages = [...(ctx._degradedStages || []), 'memory_vector'];
     }
-    memStore.appendRetrieveDebugLog({ kind: 'vector_recall', message, mode: 'error' });
-    console.warn('[向量召回] 失败，已降级为本地关键词记忆:', message);
-    ctx._degradedStages = [...(ctx._degradedStages || []), 'memory_vector'];
   }
 
   await executeMemoryCompile(memStore, ctx);
+
+  if (!memStore.config.retrieval.plannerEnabled) {
+    recordRetrievePlan(memStore, ctx, [], `发送前检索规划已关闭：关键词召回 ${ctx._selectedEntries.length} 条`);
+    return;
+  }
+  if (allMemories.length === 0 || !ctx.inputText.trim()) return;
+  if (await executeMemoryRetrievePlan(memStore, ctx, allMemories)) {
+    await executeMemoryMultiRound(memStore, ctx);
+    await executeMemoryCompile(memStore, ctx);
+  }
 }
 
 function uniqueVersionId(list: readonly object[], sourceId: string, currentRound: number): string {
@@ -602,21 +647,23 @@ export async function executeMemoryQueryRewrite(memStore: MemoryStore, ctx: Memo
   const finishLoading = memStore.beginLoading('正在查询改写...');
 
   try {
-    const qrPrompt = templates.queryRewrite
-      .replace(/\{\{玩家名字\}\}/g, ctx.playerName)
-      .replace(/\{\{inputText\}\}/g, ctx.inputText)
-      .replace(/\{\{recentContext\}\}/g, ctx.recentContext.slice(-800))
-      .replace(/\{\{entityTerms\}\}/g, '').replace(/\{\{timeTerms\}\}/g, '');
-    const qrRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, qrPrompt, '请分析当前输入并输出查询改写 JSON。', 0.3, ctx.signal);
+    const qrPrompt = fillPlannerTemplate(templates.queryRewrite, {
+      玩家名字: ctx.playerName,
+      inputText: ctx.inputText,
+      recentContext: ctx.recentContext.slice(-800),
+      entityTerms: '',
+      timeTerms: '',
+    });
+    const qrRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, qrPrompt, '请分析当前输入并输出查询改写 JSON。', 0.3, ctx.signal, PLANNER_TIMEOUT_MS);
     const qrResult = parseVectorQueryRewriteResult(qrRaw);
-    ctx._retrievalKeywords = qrResult.retrievalKeywords;
+    // 改写得到的词语级关键词排在前面；本地切出的词保留在后面兜底。
+    ctx._retrievalKeywords = [...new Set([...qrResult.retrievalKeywords, ...(ctx._retrievalKeywords ?? [])])].slice(0, 32);
     ctx._semanticQuery = qrResult.semanticQuery || ctx.inputText;
   } catch (err: unknown) {
     ctx.signal?.throwIfAborted();
     if (err instanceof Error && err.name === 'AbortError') throw err;
     const message = err instanceof Error ? err.message : '查询改写失败';
     console.warn('[查询改写] 失败:', message);
-    ctx._retrievalKeywords = [];
     ctx._semanticQuery = ctx.inputText;
     ctx._degradedStages = ctx._degradedStages || [];
     ctx._degradedStages.push('memory_query_rewrite');
@@ -625,224 +672,305 @@ export async function executeMemoryQueryRewrite(memStore: MemoryStore, ctx: Memo
   }
 }
 
-// ─── 阶段5: 检索规划 ───
+// ─── 阶段5: 发送前检索规划 ───
 
-export async function executeMemoryRetrievePlan(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
-  const runtime = memStore.getMemoryRuntime();
-  const allMemories = collectAllMemoriesFromRuntime(runtime);
-  if (allMemories.length === 0) {
-    return;
+/** 完整候选里每条摘要最多保留的字数。 */
+const PLANNER_SUMMARY_MAX_CHARS = 160;
+/** 候选列表的总长度安全上限：「标题候选上限」设为 -1 时，单次请求也不会随存档无限增长。 */
+const PLANNER_CANDIDATE_CHAR_BUDGET = 40_000;
+/** 与本轮输入字面相关、排到候选最前面的条数上限。 */
+const PLANNER_RELEVANT_FIRST_LIMIT = 40;
+/** 正文要等规划返回才发出，所以单独限制它的等待时间；超时就退回关键词召回。 */
+const PLANNER_TIMEOUT_MS = 90_000;
+/** 给规划器看的最近原文长度。完整原文已随正文发送，这里只需让它知道眼下的情境。 */
+const PLANNER_RECENT_CONTEXT_CHARS = 2_500;
+/** 给规划器看的热编译文本长度。 */
+const PLANNER_COMPILED_CONTEXT_CHARS = 4_000;
+
+const ENTRY_TYPE_LABELS: Record<MemoryEntry['type'], string> = {
+  player: '主角记忆', otherCharacter: '角色记忆', item: '物品记忆', thread: '剧情线', state: '状态',
+  relation: '关系', event: '事件', entity: '实体', archive: '归档',
+};
+
+function clipText(text: unknown, max: number): string {
+  const value = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function normalizeTitle(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, '').trim();
+}
+
+function isCoveredByRawHistory(entry: MemoryEntry, rawRounds: ReadonlySet<number>): boolean {
+  return PER_ROUND_ENTRY_TYPES.has(entry.type) && rawRounds.has(entry.sourceFloor);
+}
+
+/** 已经进入热态层的条目不再交给规划器，避免它把名额花在已注入的内容上。 */
+function hotEntryIds(hotIds: MemoryPipelineContext['_compiledHotIds']): Set<string> {
+  const ids = new Set<string>();
+  for (const key of ['threads', 'events', 'entities', 'relations'] as const) {
+    for (const id of hotIds?.[key] ?? []) ids.add(id);
   }
+  for (const id of hotIds?.relationNetwork ?? []) ids.add(`network:${id}`);
+  return ids;
+}
 
-  const templates = memStore.config.narrativePromptTemplates;
+/** 规划器候选：原文窗口之外、尚未进入热态层的当前记忆，新的在前；前 N 条带摘要，其余只带标题与关键词。 */
+function buildPlannerCandidates(memStore: MemoryStore, ctx: MemoryPipelineContext, allMemories: MemoryEntry[]) {
   const rConfig = memStore.config.retrieval;
-  const finishLoading = memStore.beginLoading('正在检索规划...');
+  const rawRounds = new Set(ctx.rawHistoryRounds ?? []);
+  const hot = hotEntryIds(ctx._compiledHotIds);
+  const recentFirst = allMemories.filter(entry => !isCoveredByRawHistory(entry, rawRounds) && !hot.has(entry.id));
+  // 候选按新旧排列，长存档里最早的记忆会被字数上限挤掉；玩家这轮直接问到的那些先列出来，规划器才看得见。
+  const relevance = inputRelevanceScorer(recentFirst, ctx.inputText, ctx.playerName);
+  const relevant = recentFirst.map(entry => ({ entry, score: relevance(entry) })).filter(item => item.score > 0)
+    .sort((a, b) => b.score - a.score).slice(0, PLANNER_RELEVANT_FIRST_LIMIT).map(item => item.entry);
+  const relevantSet = new Set(relevant);
+  const pool = [...relevant, ...recentFirst.filter(entry => !relevantSet.has(entry))];
+  const fullLimit = Math.max(1, Math.floor(Number(rConfig.plannerCandidateLimit) || 200));
+  const rawTitleOnly = Number(rConfig.plannerTitleOnlyLimit);
+  const titleOnlyLimit = Number.isFinite(rawTitleOnly) && rawTitleOnly >= 0 ? Math.floor(rawTitleOnly) : Infinity;
+  const lines: string[] = [];
+  const listed: MemoryEntry[] = [];
+  let chars = 0;
+  for (const [index, entry] of pool.entries()) {
+    const full = index < fullLimit;
+    if (!full && index - fullLimit >= titleOnlyLimit) break;
+    const parts = [`[${listed.length}] ${entry.title}`];
+    if (entry.sourceFloor > 0) parts.push(`第${entry.sourceFloor}轮`);
+    parts.push(ENTRY_TYPE_LABELS[entry.type] ?? entry.type);
+    if (full && entry.summary && entry.summary !== entry.title) parts.push(`摘要：${clipText(entry.summary, PLANNER_SUMMARY_MAX_CHARS)}`);
+    const keywords = entry.keywords.slice(0, full ? 6 : 4).join('、');
+    if (keywords) parts.push(`关键词：${keywords}`);
+    const line = parts.join('｜');
+    if (chars + line.length + 1 > PLANNER_CANDIDATE_CHAR_BUDGET) break;
+    lines.push(line);
+    listed.push(entry);
+    chars += line.length + 1;
+  }
+  return { pool, listed, text: lines.join('\n') };
+}
+
+function describeSummaryHistory(runtime: NarrativeMemoryRuntime, rawHistoryRounds: readonly number[] = []): string {
+  const records = runtime.summarySaveHistory.filter(record => record.status !== 'error');
+  if (records.length === 0) return '暂无摘要记录';
+  const rounds = records.map(record => Number(record.sourceStartIndex)).filter(Number.isFinite);
+  const parts = [`共 ${records.length} 层摘要${rounds.length > 0 ? `（第 ${Math.min(...rounds)}–${Math.max(...rounds)} 轮）` : ''}，每层的主角、角色、物品记忆已拆成候选条目`];
+  if (rawHistoryRounds.length > 0) {
+    parts.push(`第 ${Math.min(...rawHistoryRounds)}–${Math.max(...rawHistoryRounds)} 轮的原文已随正文发送，候选里不再列出这些轮次的逐轮记录`);
+  }
+  return parts.join('；');
+}
+
+function describeCompiledSections(runtime: NarrativeMemoryRuntime, hotIds: MemoryPipelineContext['_compiledHotIds']): string {
+  const pick = <T extends { id: string }>(items: T[], ids: string[] | undefined, label: (item: T) => string) =>
+    (ids ?? []).map(id => items.find(item => item.id === id)).filter((item): item is T => Boolean(item)).map(label);
+  const scene = runtime.sceneAnchor;
+  return JSON.stringify({
+    场景: scene ? [scene.locationLabel, scene.timeLabel].filter(Boolean).join('｜') : '',
+    热态线程: pick(runtime.activeThreads, hotIds?.threads, item => item.title),
+    热态事件: pick(runtime.eventCards, hotIds?.events, item => item.title),
+    热态实体: pick(runtime.entityCards, hotIds?.entities, item => item.name),
+  });
+}
+
+/** 一次性替换模板变量；用函数替换，避免正文里的 `$` 被当成替换占位符。 */
+function fillPlannerTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{([^{}]+)\}\}/g, (match, key: string) => Object.hasOwn(vars, key) ? vars[key] : match);
+}
+
+function plannerTemplateVars(memStore: MemoryStore, ctx: MemoryPipelineContext): Record<string, string> {
+  const runtime = memStore.getMemoryRuntime();
+  return {
+    玩家名字: ctx.playerName,
+    inputText: ctx.inputText,
+    recentContext: ctx.recentContext.slice(-PLANNER_RECENT_CONTEXT_CHARS) || '无',
+    compiledNarrativeContext: clipText(ctx._compiledContext, PLANNER_COMPILED_CONTEXT_CHARS) || '无',
+    compiledNarrativeSections: describeCompiledSections(runtime, ctx._compiledHotIds),
+    semanticAnalysis: ctx._semanticQuery?.trim() || '无',
+    summaryHistory: describeSummaryHistory(runtime, ctx.rawHistoryRounds),
+    memoryCandidates: ctx._candidateList || '无候选',
+  };
+}
+
+/** 规划器按标题点名；先找逐字相同的标题，再接受较长标题之间的包含关系。 */
+function resolvePlannerTitles(titles: readonly string[], listed: readonly MemoryEntry[]): MemoryEntry[] {
+  const resolved: MemoryEntry[] = [];
+  for (const raw of titles) {
+    const title = normalizeTitle(String(raw ?? '').replace(/^\s*\[\d+\]\s*/, '').split('｜')[0]);
+    if (!title) continue;
+    const entry = listed.find(item => normalizeTitle(item.title) === title)
+      ?? (title.length >= 4 ? listed.find(item => {
+        const candidate = normalizeTitle(item.title);
+        return candidate.length >= 4 && (candidate.includes(title) || title.includes(candidate));
+      }) : undefined);
+    if (entry && !resolved.some(item => item.id === entry.id)) resolved.push(entry);
+  }
+  return resolved;
+}
+
+/** 规划之后的关键词补召回：候选关键词被规划关键词覆盖的比例达到阈值时追加（阈值 0 表示关闭）。 */
+function keywordSupplement(pool: readonly MemoryEntry[], exclude: ReadonlySet<string>, plannerKeywords: readonly string[], thresholdPercent: number): MemoryEntry[] {
+  const threshold = Number(thresholdPercent) / 100;
+  const query = plannerKeywords.map(keyword => keyword.trim().toLowerCase()).filter(keyword => keyword.length >= 2);
+  if (!(threshold > 0) || query.length === 0) return [];
+  return pool
+    .filter(entry => !exclude.has(entry.id))
+    .map(entry => {
+      const keywords = entry.keywords.map(keyword => keyword.trim().toLowerCase()).filter(Boolean);
+      const matched = keywords.filter(keyword => query.some(item => item.includes(keyword) || keyword.includes(item))).length;
+      return { entry, ratio: keywords.length > 0 ? matched / keywords.length : 0 };
+    })
+    .filter(item => item.ratio >= threshold)
+    .sort((a, b) => b.ratio - a.ratio)
+    .map(item => item.entry);
+}
+
+function uniqueEntries(entries: readonly MemoryEntry[]): MemoryEntry[] {
+  const ids = new Set<string>();
+  const titles = new Set<string>();
+  return entries.filter(entry => {
+    const title = normalizeTitle(entry.title);
+    if (ids.has(entry.id) || (title && titles.has(title))) return false;
+    ids.add(entry.id);
+    if (title) titles.add(title);
+    return true;
+  });
+}
+
+function selectionMode(entry: MemoryEntry, ctx: MemoryPipelineContext, supplementIds: ReadonlySet<string>): string {
+  if (ctx._plannerSelectedIds?.includes(entry.id)) return 'AI规划';
+  return supplementIds.has(entry.id) ? '关键词补充' : '关键词召回';
+}
+
+function recordRetrievePlan(memStore: MemoryStore, ctx: MemoryPipelineContext, listed: readonly MemoryEntry[], strategy: string, supplementIds: ReadonlySet<string> = new Set()): void {
+  const selected = ctx._selectedEntries ?? [];
+  memStore.setRetrievePlan({
+    plannedAt: Date.now(),
+    candidates: listed.map(entry => ({ title: entry.title, source: entry.type })),
+    selectedTitles: selected.map(entry => entry.title),
+    selectedModes: selected.map(entry => selectionMode(entry, ctx, supplementIds)),
+    strategy,
+  });
+}
+
+/**
+ * 发送前检索规划：让 AI 从原文窗口之外的候选里挑出本轮必须知道的记忆。
+ * 选中的条目排在关键词召回之前；失败时保留关键词召回结果并记为降级，返回 false。
+ */
+export async function executeMemoryRetrievePlan(memStore: MemoryStore, ctx: MemoryPipelineContext, allMemories?: MemoryEntry[]): Promise<boolean> {
+  const memories = allMemories ?? collectAllMemoriesFromRuntime(memStore.getMemoryRuntime());
+  if (memories.length === 0) return false;
+  const rConfig = memStore.config.retrieval;
+  const finishLoading = memStore.beginLoading('正在整理发送前记忆...');
+  const candidates = buildPlannerCandidates(memStore, ctx, memories);
+  ctx._candidateList = candidates.text;
+  ctx._allMemories = candidates.listed;
+  const localEntries = [...(ctx._selectedEntries ?? [])];
 
   try {
-    const semanticQuery = ctx._semanticQuery || ctx.inputText;
-    const candidateList = allMemories.slice(0, rConfig.plannerCandidateLimit)
-      .map((m, i) => `[${i}] ${m.title}（关键词：${m.keywords.join('、')}）`).join('\n');
-
-    const plannerPrompt = templates.retrievePlanner
-      .replace(/\{\{玩家名字\}\}/g, ctx.playerName)
-      .replace(/\{\{inputText\}\}/g, ctx.inputText)
-      .replace(/\{\{recentContext\}\}/g, ctx.recentContext.slice(-600))
-      .replace(/\{\{compiledNarrativeContext\}\}/g, '无')
-      .replace(/\{\{compiledNarrativeSections\}\}/g, '无')
-      .replace(/\{\{semanticAnalysis\}\}/g, semanticQuery)
-      .replace(/\{\{summaryHistory\}\}/g, `共 ${runtime.summarySaveHistory.length} 条摘要`)
-      .replace(/\{\{memoryCandidates\}\}/g, candidateList || '无候选');
-
-    const plannerRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, plannerPrompt, '请规划需要注入的记忆，输出 JSON。', 0.3, ctx.signal);
-    const plannerResult = parseNarrativeRetrievePlannerResult(plannerRaw);
+    if (candidates.listed.length === 0) {
+      recordRetrievePlan(memStore, ctx, [], `原文窗口之外暂无候选：关键词召回 ${localEntries.length} 条`);
+      return false;
+    }
+    const prompt = fillPlannerTemplate(memStore.config.narrativePromptTemplates.retrievePlanner, plannerTemplateVars(memStore, ctx));
+    const api = ctx.retrievalApiConfig ?? ctx.apiConfig;
+    const timeoutMs = Math.min(getRequestTimeoutMs({ ...api, provider: api.provider ?? 'openai' } as ApiConfig), PLANNER_TIMEOUT_MS);
+    const raw = await callMemoryAI(api, prompt, '请规划需要注入的记忆，输出 JSON。', 0.3, ctx.signal, timeoutMs);
+    const plannerResult = parseNarrativeRetrievePlannerResult(raw);
+    const plannerEntries = resolvePlannerTitles(plannerResult.items.map(item => item.title), candidates.listed);
+    const supplement = keywordSupplement(
+      candidates.pool,
+      new Set([...plannerEntries, ...localEntries].map(entry => entry.id)),
+      plannerResult.retrievalKeywords,
+      rConfig.keywordRecallThreshold,
+    );
     ctx._plannerResult = plannerResult;
-    ctx._finalSelectedTitles = [...plannerResult.items.map(i => i.title)];
-    ctx._candidateList = candidateList;
-    ctx._allMemories = allMemories;
+    ctx._finalSelectedTitles = plannerEntries.map(entry => entry.title);
+    ctx._plannerSelectedIds = plannerEntries.map(entry => entry.id);
+    ctx._selectedEntries = uniqueEntries([...plannerEntries, ...localEntries, ...supplement]);
+    // 规划器给出的是词语级关键词，比本地按标点切出的整句更适合中文的查询扩展层。
+    ctx._retrievalKeywords = [...new Set([...plannerResult.retrievalKeywords, ...(ctx._retrievalKeywords ?? [])])].slice(0, 32);
+    recordRetrievePlan(
+      memStore,
+      ctx,
+      candidates.listed,
+      `AI规划 ${plannerEntries.length} 条 + 关键词召回 ${localEntries.length} 条 + 关键词补充 ${supplement.length} 条（候选 ${candidates.listed.length}/${candidates.pool.length}）`,
+      new Set(supplement.map(entry => entry.id)),
+    );
+    return true;
   } catch (err: unknown) {
     ctx.signal?.throwIfAborted();
     if (err instanceof Error && err.name === 'AbortError') throw err;
     const message = err instanceof Error ? err.message : '检索规划失败';
-    console.warn('[检索规划] 失败:', message);
-    ctx._plannerResult = undefined;
-    ctx._finalSelectedTitles = [];
-    ctx._degradedStages = ctx._degradedStages || [];
-    ctx._degradedStages.push('memory_retrieve_plan');
+    console.warn('[检索规划] 失败，已退回关键词召回:', message);
+    memStore.appendRetrieveDebugLog({ kind: 'retrieve_plan', message, mode: 'error' });
+    ctx._selectedEntries = localEntries;
+    recordRetrievePlan(memStore, ctx, candidates.listed, `检索规划失败，已退回关键词召回 ${localEntries.length} 条：${message}`);
+    ctx._degradedStages = [...(ctx._degradedStages || []), 'memory_retrieve_plan'];
+    return false;
   } finally {
     finishLoading();
   }
 }
 
-// ─── 阶段6: 多轮补充 ───
+// ─── 阶段6: 多轮补充（可选） ───
 
 export async function executeMemoryMultiRound(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
   const rConfig = memStore.config.retrieval;
   if (!rConfig.multiRoundEnabled || !ctx._plannerResult) return;
 
-  const runtime = memStore.getMemoryRuntime();
   const templates = memStore.config.narrativePromptTemplates;
+  const listed = ctx._allMemories ?? [];
   const finishLoading = memStore.beginLoading('正在多轮补充...');
 
   try {
-    const semanticQuery = ctx._semanticQuery || ctx.inputText;
-    const candidateList = ctx._candidateList || '';
-    const maxRounds = rConfig.multiRoundMaxRounds;
+    const maxRounds = Math.max(2, Math.floor(Number(rConfig.multiRoundMaxRounds) || 3));
     let previousResults = ctx._plannerResult.items.map(item => `${item.title}: ${item.reason || ''}`).join('\n');
+    const added: MemoryEntry[] = [];
 
     for (let round = 2; round <= maxRounds; round++) {
       try {
-        const isLast = round === maxRounds;
-        const multiPrompt = isLast ? templates.multiRoundRetrievePlannerFinal : templates.multiRoundRetrievePlanner;
-
-        const multiFilled = multiPrompt
-          .replace(/\{\{玩家名字\}\}/g, ctx.playerName)
-          .replace(/\{\{currentRound\}\}/g, String(round))
-          .replace(/\{\{maxRounds\}\}/g, String(maxRounds))
-          .replace(/\{\{inputText\}\}/g, ctx.inputText)
-          .replace(/\{\{recentContext\}\}/g, ctx.recentContext.slice(-600))
-          .replace(/\{\{compiledNarrativeContext\}\}/g, '无')
-          .replace(/\{\{compiledNarrativeSections\}\}/g, '无')
-          .replace(/\{\{semanticAnalysis\}\}/g, semanticQuery)
-          .replace(/\{\{summaryHistory\}\}/g, `共 ${runtime.summarySaveHistory.length} 条摘要`)
-          .replace(/\{\{memoryCandidates\}\}/g, candidateList || '无候选')
-          .replace(/\{\{previousResults\}\}/g, previousResults);
-
-        const multiRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, multiFilled, '请补充遗漏的记忆，输出 JSON。', 0.3, ctx.signal);
+        const template = round === maxRounds ? templates.multiRoundRetrievePlannerFinal : templates.multiRoundRetrievePlanner;
+        const prompt = fillPlannerTemplate(template, {
+          ...plannerTemplateVars(memStore, ctx),
+          currentRound: String(round),
+          maxRounds: String(maxRounds),
+          previousResults,
+        });
+        const multiRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, prompt, '请补充遗漏的记忆，输出 JSON。', 0.3, ctx.signal, PLANNER_TIMEOUT_MS);
         const multiResult = parseNarrativeRetrievePlannerResult(multiRaw);
-
-        const multiTitles = multiResult.items.map(i => i.title);
-        if (multiTitles.length === 0) break;
-
-        if (!ctx._finalSelectedTitles) ctx._finalSelectedTitles = [];
-        ctx._finalSelectedTitles.push(...multiTitles);
+        const entries = resolvePlannerTitles(multiResult.items.map(item => item.title), listed)
+          .filter(entry => !(ctx._selectedEntries ?? []).some(selected => selected.id === entry.id) && !added.some(item => item.id === entry.id));
+        if (entries.length === 0) break;
+        added.push(...entries);
         previousResults += '\n' + multiResult.items.map(item => `${item.title}: ${item.reason || ''}`).join('\n');
       } catch (roundErr) {
+        ctx.signal?.throwIfAborted();
+        if (roundErr instanceof Error && roundErr.name === 'AbortError') throw roundErr;
         console.warn('[多轮补充] 单轮失败，提前终止:', roundErr instanceof Error ? roundErr.message : roundErr);
         break;
       }
     }
-  } catch (err: unknown) {
-    ctx.signal?.throwIfAborted();
-    if (err instanceof Error && err.name === 'AbortError') throw err;
-    const message = err instanceof Error ? err.message : '多轮补充失败';
-    console.warn('[多轮补充] 失败:', message);
-    ctx._degradedStages = ctx._degradedStages || [];
-    ctx._degradedStages.push('memory_multi_round');
+
+    if (added.length > 0) {
+      const plannerCount = ctx._plannerSelectedIds?.length ?? 0;
+      const selected = ctx._selectedEntries ?? [];
+      ctx._plannerSelectedIds = [...(ctx._plannerSelectedIds ?? []), ...added.map(entry => entry.id)];
+      ctx._finalSelectedTitles = [...(ctx._finalSelectedTitles ?? []), ...added.map(entry => entry.title)];
+      ctx._selectedEntries = uniqueEntries([...selected.slice(0, plannerCount), ...added, ...selected.slice(plannerCount)]);
+    }
   } finally {
     finishLoading();
   }
 }
 
-// ─── 阶段7: 精排 ───
+// ─── 阶段7: 上下文编译 ───
 
-export async function executeMemoryRerank(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
-  const rConfig = memStore.config.retrieval;
-  if (!rConfig.useRerank) {
-    return;
-  }
-
-  const allMemories = ctx._allMemories || collectAllMemoriesFromRuntime(memStore.getMemoryRuntime());
-  const finalSelectedTitles = ctx._finalSelectedTitles || [];
-  if (allMemories.length === 0 || finalSelectedTitles.length === 0) {
-    return;
-  }
-
-  const templates = memStore.config.narrativePromptTemplates;
-  const finishLoading = memStore.beginLoading('正在精排...');
-
-  try {
-    // 先做本地匹配
-    const titleSelected = allMemories.filter(m =>
-      finalSelectedTitles.some(t => t === m.title || (m.title ?? '').includes(t) || t.includes(m.title ?? ''))
-    );
-
-    const rerankPrompt = templates.rerank
-      .replace(/\{\{玩家名字\}\}/g, ctx.playerName)
-      .replace(/\{\{query\}\}/g, ctx.inputText)
-      .replace(/\{\{candidates\}\}/g, titleSelected.map((m, i) => `[${i}] ${m.title}: ${m.summary}`).join('\n'));
-
-    const rerankRaw = await callMemoryAI(ctx.retrievalApiConfig ?? ctx.apiConfig, rerankPrompt, '请对候选记忆精排打分，输出 JSON。', 0.3, ctx.signal);
-    const rerankResult = parseRerankResult(rerankRaw);
-    ctx._rerankResult = rerankResult;
-
-    // 按精排分数重新排序
-    const scoreMap = new Map(rerankResult.rankings.map(r => [r.index, r.score]));
-    const sortedEntries = [...titleSelected]
-      .map((entry, index) => ({ entry, score: scoreMap.get(index) ?? 0 }))
-      .sort((a, b) => b.score - a.score)
-      .map(({ entry }) => entry);
-
-    ctx._selectedEntries = sortedEntries;
-  } catch (err: unknown) {
-    ctx.signal?.throwIfAborted();
-    if (err instanceof Error && err.name === 'AbortError') throw err;
-    const message = err instanceof Error ? err.message : '精排失败';
-    console.warn('[精排] 失败:', message);
-    // 精排失败，使用原始排序
-    const titleSelected = allMemories.filter(m =>
-      finalSelectedTitles.some(t => t === m.title || (m.title ?? '').includes(t) || t.includes(m.title ?? ''))
-    );
-    ctx._selectedEntries = titleSelected;
-    ctx._degradedStages = ctx._degradedStages || [];
-    ctx._degradedStages.push('memory_rerank');
-  } finally {
-    finishLoading();
-  }
-}
-
-// ─── 阶段8: 检索收尾 ───
-
-export async function executeMemoryRetrieveFinalize(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
-  const runtime = memStore.getMemoryRuntime();
-  const allMemories = collectAllMemoriesFromRuntime(runtime);
-  const rConfig = memStore.config.retrieval;
-  const finishLoading = memStore.beginLoading('正在检索收尾...');
-
-  try {
-    const finalSelectedTitles = ctx._finalSelectedTitles || [];
-    const retrievalKeywords = ctx._retrievalKeywords || [];
-    const plannerKeywords = ctx._plannerResult?.retrievalKeywords || [];
-    const allKeywords = [...new Set([...retrievalKeywords, ...plannerKeywords])];
-
-    // 标题匹配
-    const titleSelected = allMemories.filter(m =>
-      finalSelectedTitles.some(t => t === m.title || (m.title ?? '').includes(t) || t.includes(m.title ?? ''))
-    );
-
-    // 关键词命中率补充
-    const threshold = rConfig.keywordRecallThreshold / 100;
-    const keywordSelected = allMemories.filter(m => {
-      if (titleSelected.some(t => t.id === m.id)) return false;
-      const mk = m.keywords.map(k => k.toLowerCase());
-      const rk = allKeywords.map(k => k.toLowerCase());
-      const matched = mk.filter(k => rk.some(r => r.includes(k) || k.includes(r)));
-      return mk.length > 0 && (matched.length / mk.length) >= threshold;
-    });
-
-    // 去重 + 排序
-    const seen = new Set<string>();
-    const deduped = [...titleSelected, ...keywordSelected].filter(e => {
-      const key = e.title.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    deduped.sort((a, b) => a.sourceFloor - b.sourceFloor);
-
-    ctx._selectedEntries = deduped;
-    memStore.setRetrievePlan({
-      plannedAt: Date.now(),
-      candidates: allMemories.map(m => ({ title: m.title })),
-      selectedTitles: deduped.map(m => m.title),
-      selectedModes: deduped.map(() => 'keyword_hit'),
-      strategy: `AI规划 ${ctx._plannerResult?.items.length ?? 0} 条 + 关键词补充 ${keywordSelected.length} 条 → ${deduped.length} 条`,
-    });
-  } finally {
-    finishLoading();
-  }
-}
-
-// ─── 阶段9: 上下文编译 ───
+/** 「本轮检索到的长期记忆」的总长度上限，避免长存档把系统提示撑爆。 */
+const RECALL_BUDGET_CHARS = 3_600;
+/** 单条召回记忆的摘要长度上限。 */
+const RECALL_LINE_MAX_CHARS = 300;
 
 export async function executeMemoryCompile(memStore: MemoryStore, ctx: MemoryPipelineContext): Promise<void> {
   const { formatRuntimeToCompiledText, DEFAULT_COMPILE_BUDGET } = await import('./compileFormatter');
@@ -854,32 +982,36 @@ export async function executeMemoryCompile(memStore: MemoryStore, ctx: MemoryPip
     : ctx.inputText.split(/[\s,，。！？、；：""''（）【】\n]+/).filter(w => w.length >= 2);
 
   const result = formatRuntimeToCompiledText(runtime, queryKeywords, DEFAULT_COMPILE_BUDGET, ctx.resourceState);
+  ctx._compiledHotIds = result.hotIds;
 
-  const retrievedLines = (ctx._selectedEntries ?? [])
-    .filter(entry => isMemoryVisibleInRuntime(entry, runtime))
-    .slice(0, memStore.config.compiler.rerankSelectedTotalLimit)
-    .map(entry => `- [第${entry.sourceFloor}轮] ${entry.title}：${entry.summary}`);
-  const vectorLines = (ctx._selectedVectorFacts ?? [])
-    .filter(entry => isMemoryVisibleInRuntime(entry, runtime))
-    .slice(0, memStore.config.vectorRetrieveTopK)
-    .map(entry => {
-      const fact = String(entry.fact ?? '').trim();
-      const clipped = fact.length > 900 ? `${fact.slice(0, 900)}…` : fact;
-      return `- [长期事实] ${clipped}`;
-    });
-  const recallLines = [...retrievedLines, ...vectorLines];
-
-  // 控制检索补充层体积，避免长存档把系统提示撑爆。
-  const recallBudgetChars = 2400;
-  const keptRecallLines: string[] = [];
+  // 选中顺序即优先级：AI 规划在前，关键词召回其次；超出预算的条目跳过，输出时再按轮次排列。
+  const candidates = [
+    ...(ctx._selectedEntries ?? [])
+      .filter(entry => isMemoryVisibleInRuntime(entry, runtime))
+      .slice(0, memStore.config.compiler.rerankSelectedTotalLimit)
+      .map((entry, order) => ({
+        floor: entry.sourceFloor,
+        order,
+        text: `- ${entry.sourceFloor > 0 ? `[第${entry.sourceFloor}轮] ` : ''}${entry.title}：${clipText(entry.summary, RECALL_LINE_MAX_CHARS)}`,
+      })),
+    ...(ctx._selectedVectorFacts ?? [])
+      .filter(entry => isMemoryVisibleInRuntime(entry, runtime))
+      .slice(0, memStore.config.vectorRetrieveTopK)
+      .map((entry, order) => {
+        const fact = String(entry.fact ?? '').trim();
+        return { floor: Number.MAX_SAFE_INTEGER, order, text: `- [长期事实] ${fact.length > 900 ? `${fact.slice(0, 900)}…` : fact}` };
+      }),
+  ];
+  const kept: typeof candidates = [];
   let recallChars = 0;
-  for (const line of recallLines) {
-    if (keptRecallLines.length > 0 && recallChars + line.length > recallBudgetChars) break;
-    keptRecallLines.push(line);
-    recallChars += line.length;
+  for (const line of candidates) {
+    if (kept.length > 0 && recallChars + line.text.length > RECALL_BUDGET_CHARS) continue;
+    kept.push(line);
+    recallChars += line.text.length;
   }
-  const recallText = keptRecallLines.length > 0
-    ? `【本轮检索到的长期记忆】\n${keptRecallLines.join('\n')}`
+  kept.sort((a, b) => a.floor - b.floor || a.order - b.order);
+  const recallText = kept.length > 0
+    ? `【本轮检索到的长期记忆】\n${kept.map(line => line.text).join('\n')}`
     : '';
   const fullText = [result.text, recallText].filter(Boolean).join('\n\n');
   if (recallText) result.sections.retrieved = recallText;
@@ -894,7 +1026,7 @@ export async function executeMemoryCompile(memStore: MemoryStore, ctx: MemoryPip
 
   memStore.appendCompileDebugLog({
     kind: 'compile',
-    message: `双层编译完成: ${result.tokenEstimate + Math.ceil(recallText.length / 2.5)} tokens, hot=[${Object.values(result.hotIds).flat().length} items], recalled=${keptRecallLines.length}`,
+    message: `双层编译完成: ${result.tokenEstimate + Math.ceil(recallText.length / 2.5)} tokens, hot=[${Object.values(result.hotIds).flat().length} items], recalled=${kept.length}`,
     sourceStartIndex: ctx.floor,
     sourceEndIndex: ctx.floor,
   });
@@ -1101,7 +1233,9 @@ export function applyIngestToRuntime(
   if (Array.isArray(threadUpserts)) {
     for (const thread of threadUpserts) {
       const incoming = normalizeIncomingObject(thread, sourceEventIds, currentRound) as unknown as typeof runtime.activeThreads[number];
-      versionedUpsert(runtime.activeThreads, incoming, item => item.id === incoming.id, currentRound, { conflictAction: conflictDecisions?.get(thread) });
+      // 模型经常给同一条线起新 id：按 id 或标题定位要更新的线程，并收拢其余同标题副本。
+      const targetId = resolveThreadUpsertTarget(runtime.activeThreads, incoming, currentRound);
+      versionedUpsert(runtime.activeThreads, incoming, item => targetId !== undefined && item.id === targetId, currentRound, { conflictAction: conflictDecisions?.get(thread) });
     }
   }
 

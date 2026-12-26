@@ -13,7 +13,7 @@ export function StatModuleEditor({ data, onChange }: { data: StatModuleSchema; o
     if (specials.length >= 4) return;
     const next = JSON.parse(JSON.stringify(data));
     next.special = next.special || [];
-    next.special.push({ id: `special_${Date.now()}`, name: '新特色属性', value: 50, range: [0, 100], description: '' });
+    next.special.push({ id: `special_${Date.now()}`, name: '新特色属性', value: 0, range: [0, 100], description: '' });
     onChange(next);
   };
 

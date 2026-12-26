@@ -1,114 +1,165 @@
-import { useState,useRef,useCallback } from 'react';
-import type { GameEngine } from '../../../engine/types';
-import { convertWorldBookDefsToEntries } from '../../../worldbook/index';
+import { useMemo, useRef, useState } from 'react';
+import { v4 as uuid } from 'uuid';
+import { STORAGE_KEYS } from '../../../config/storageKeys';
 import { findWorldDef } from '../../../data/worldLoader';
 import type { WorldBookEntryDef } from '../../../data/worlds-schema';
-import type { EditEntry } from './inGameWorldBook/types';
-import { persistWorldToStorage,loadDefs } from './inGameWorldBook/utils';
-import { parseWorldBookImport,mergeWorldBookEntries } from '../../../utils/worldBookImport';
-import { Toolbar } from './inGameWorldBook/Toolbar';
+import { useSaveStore } from '../../../stores/saveStore';
+import { downloadJSON } from '../../../utils/download';
+import { mergeWorldBookEntries, parseWorldBookImport } from '../../../utils/worldBookImport';
+import { convertWorldBookDefsToEntries } from '../../../worldbook';
+import { loadWorldBookLibrary, saveWorldBookLibrary, type AttachedBook, type WorldBookLibrary } from '../../../worldbook/library';
 import { EntryList } from './inGameWorldBook/EntryList';
+import { ScanReport } from './inGameWorldBook/ScanReport';
+import { BookLibrary, ScanSettings } from './inGameWorldBook/Settings';
+import { Toolbar, type EditorTab } from './inGameWorldBook/Toolbar';
+import type { InGameWorldBookEditorProps } from './inGameWorldBook/types';
+import { persistWorldToStorage, loadDefs } from './inGameWorldBook/utils';
 import s from './inGameWorldBook/styles.module.css';
 
-interface Props {
-  engine: GameEngine;
-  worldId: string;
-  onClose: () => void;
-}
-
-export default function InGameWorldBookEditor({ engine, worldId, onClose }: Props) {
-  const [entries, setEntries] = useState<EditEntry[]>(() => loadDefs(worldId));
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  const [importMsg, setImportMsg] = useState('');
-  const [saveMsg, setSaveMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+export default function InGameWorldBookEditor({ engine, worldId, onClose }: InGameWorldBookEditorProps) {
+  const [primary, setPrimary] = useState(() => loadDefs(worldId, engine.variableManager.getBoundWorld()));
+  const [importedBudget] = useState(() => findWorldDef(worldId, engine.variableManager.getBoundWorld())?.worldBookBudget);
+  const [library, setLibrary] = useState<WorldBookLibrary | null>(() => {
+    try { return loadWorldBookLibrary(); } catch { return null; }
+  });
+  const initial = useRef({ primary, library });
+  const [tab, setTab] = useState<EditorTab>('entries');
+  const [selected, setSelected] = useState('world');
+  const [notice, setNotice] = useState('');
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [focusUid, setFocusUid] = useState<number>();
+  const [revision, setRevision] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const nextUidRef = useRef(Date.now());
-  const genUid = useCallback(() => --nextUidRef.current, []);
+  const importMode = useRef<'merge' | 'attach'>('merge');
+  const saveId = useSaveStore(state => state.currentSaveId);
+  const context = { worldId, saveId, character: engine.variableManager.getState().玩家?.姓名 };
+  const books = library?.books ?? [];
+  const book = books.find(item => item.id === selected);
+  const primaryBudget = library?.worldBudgets[worldId] ?? importedBudget;
+  const entries = book?.entries ?? primary;
+  const dirty = primary !== initial.current.primary || library !== initial.current.library;
+  const record = engine.messages.findLast(m => m.role === 'assistant' && m.worldBook)?.worldBook;
+  const hits = useMemo(() => {
+    const prefix = book ? book.id + ':' : '';
+    return new Set(record?.hits.map(hit => hit.uid).filter(uid => uid.startsWith(prefix)).map(uid => uid.slice(prefix.length)));
+  }, [record, book?.id]);
 
-  const toggleExpand = (uid: number) => {
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (next.has(uid)) next.delete(uid); else next.add(uid);
-      return next;
-    });
-  };
-  const updateEntry = (uid: number, patch: Partial<EditEntry>) => {
-    setEntries(prev => prev.map(e => e.uid === uid ? { ...e, ...patch, _dirty: true } : e));
-  };
-  const deleteEntry = (uid: number) => {
-    // 「全局」条目受保护。原来直接 filter 掉会静默无效（点了什么也没发生），
-    // 这里改成明确拒绝并说明解锁方式。
-    if (entries.some(e => e.uid === uid && e.constant)) {
-      setSaveMsg({ type: 'error', text: '「全局」条目受保护：请先把「类型」改为「触发式」，之后即可自由编辑或移除。' });
-      setTimeout(() => setSaveMsg(null), 4000);
-      return;
-    }
-    setEntries(prev => prev.filter(e => e.uid !== uid));
-  };
-  const addEntry = () => {
-    const uid = genUid();
-    setEntries(prev => [...prev, {
-      uid, key: [], comment: '新条目', content: '',
-      constant: false, order: prev.length + 1, position: 'after_char', _dirty: true,
-    }]);
-    setExpanded(prev => new Set(prev).add(uid));
-  };
-  const exportEntries = () => {
-    const clean = entries.map(({ _dirty, ...rest }) => rest);
-    const blob = new Blob([JSON.stringify({ worldBookEntries: clean }, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `${worldId}_entries.json`; a.click();
-    URL.revokeObjectURL(url);
-  };
-  const importEntries = () => fileInputRef.current?.click();
-
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  function changeTab(next: EditorTab) {
+    setTab(next);
+    setNotice('');
+    setFocusUid(undefined);
+    setConfirmClose(false);
+  }
+  function selectBook(id: string) {
+    setSelected(id);
+    changeTab('entries');
+  }
+  function updateLibrary(next: WorldBookLibrary) {
+    setLibrary(next);
+    if (!next.books.some(b => b.id === selected)) setSelected('world');
+  }
+  function setEntries(next: WorldBookEntryDef[]) {
+    if (book && library) {
+      setLibrary({ ...library, books: books.map(b => b.id === book.id ? { ...b, entries: next } : b) });
+    } else setPrimary(next);
+  }
+  function addEntry() {
+    let uid = Date.now();
+    const ids = new Set(entries.map(e => e.uid));
+    while (ids.has(uid)) uid++;
+    setEntries([{ uid, key: [], comment: '新条目', content: '', constant: false, order: entries.length + 1, position: 'after_char' }, ...entries]);
+    setFocusUid(uid);
+    setRevision(n => n + 1);
+  }
+  function importEntries(mode: 'merge' | 'attach') {
+    importMode.current = mode;
+    fileInputRef.current?.click();
+  }
+  async function readImport(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const data = JSON.parse(reader.result as string);
-        // 兼容多种格式：worldBookEntries / entries（大小写不限，数组或对象均可）/ 角色卡内嵌
-        const parsed = parseWorldBookImport(data);
-        if (parsed.entries.length === 0) { setImportMsg('未找到有效的条目数据（支持 worldBookEntries / entries，数组或对象格式均可）'); return; }
-        setEntries(prev => {
-          const result = mergeWorldBookEntries(prev as WorldBookEntryDef[], parsed);
-          setImportMsg(`导入完成：新增 ${result.added} 条，替换 ${result.replaced} 条`);
-          return result.merged as EditEntry[];
-        });
-      } catch { setImportMsg('JSON 解析失败'); }
-    };
-    reader.readAsText(file); e.target.value = '';
-  };
-
-  const handleSave = () => {
-    if (!engine.worldBook) { setSaveMsg({ type: 'error', text: '世界书引擎未初始化' }); setTimeout(() => setSaveMsg(null), 3000); return; }
-    const clean: WorldBookEntryDef[] = entries.map(({ _dirty, ...rest }) => rest);
+    event.target.value = '';
+    const mode = importMode.current;
     try {
-      const world = findWorldDef(worldId);
-      if (world) { persistWorldToStorage({ ...world, worldBookEntries: clean }); }
-      else { setSaveMsg({ type: 'error', text: `未找到世界定义: ${worldId}` }); setTimeout(() => setSaveMsg(null), 3000); return; }
-    } catch (err) { console.error('[世界书保存] 持久化失败:', err); setSaveMsg({ type: 'error', text: '持久化失败' }); setTimeout(() => setSaveMsg(null), 3000); return; }
-    engine.worldBook.clearWorldEntries();
-    engine.worldBook.addEntries(convertWorldBookDefsToEntries(clean));
-    setSaveMsg({ type: 'success', text: '保存成功' });
-    setTimeout(() => { setSaveMsg(null); onClose(); }, 800);
-  };
+      const parsed = parseWorldBookImport(JSON.parse(await file.text()));
+      if (!parsed.entries.length) { setNotice('没有可导入的条目，请检查 JSON 中的 entries 或 worldBookEntries。'); return; }
+      if (mode === 'attach' && library) {
+        const extra: AttachedBook = {
+          id: uuid(), name: file.name.replace(/\.json$/i, ''), scope: saveId ? 'save' : 'world', target: context,
+          entries: mergeWorldBookEntries([], { ...parsed, native: false }).merged, budget: parsed.budget,
+        };
+        updateLibrary({ ...library, books: [extra, ...books] });
+        setNotice('已添加独立世界书。请检查挂载范围，保存后生效。');
+      } else {
+        const result = mergeWorldBookEntries(entries, parsed);
+        setEntries(result.merged);
+        setRevision(n => n + 1);
+        setNotice(`已新增 ${result.added} 条，替换 ${result.replaced} 条。保存后生效。`);
+      }
+    } catch { setNotice('读取失败，请选择有效的世界书 JSON 文件。'); }
+  }
+  function handleSave() {
+    const manager = engine.worldBook;
+    if (!manager) { setNotice('世界书引擎尚未初始化。'); return; }
+    const primaryChanged = primary !== initial.current.primary;
+    try {
+      const world = primaryChanged ? findWorldDef(worldId, engine.variableManager.getBoundWorld()) : undefined;
+      if (primaryChanged && !world) throw new Error('未找到当前世界定义。');
+      const key = STORAGE_KEYS.WORLD_BOOK_LIBRARY;
+      const libraryChanged = library && library !== initial.current.library;
+      const previous = libraryChanged ? localStorage.getItem(key) : null;
+      if (libraryChanged) saveWorldBookLibrary(library);
+      try {
+        if (world) persistWorldToStorage({ ...world, worldBookEntries: primary });
+      } catch (error) {
+        // 两个本地存储键必须同时保存成功。
+        if (libraryChanged) {
+          if (previous === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previous);
+        }
+        throw error;
+      }
+      if (world) {
+        engine.variableManager.bindWorld({ ...world, worldBookEntries: primary });
+        manager.clearWorldEntries();
+        manager.addEntries(convertWorldBookDefsToEntries(primary));
+        useSaveStore.getState().scheduleAutoSave();
+      }
+      onClose();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '保存失败，请检查本地存储空间。');
+    }
+  }
+  function close() {
+    if (dirty) setConfirmClose(true);
+    else onClose();
+  }
 
   return (
     <div className={`${s.overlay} game-journey__nested-overlay`}>
-      <div className={`${s.panel} game-journey__nested-panel`}>
-        <Toolbar
-          worldId={worldId} entries={entries} importMsg={importMsg} saveMsg={saveMsg}
-          onClose={onClose} onImport={importEntries} onExport={exportEntries} onAdd={addEntry} onSave={handleSave}
-        />
-        <input ref={fileInputRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportFile} />
-        <EntryList
-          entries={entries} expanded={expanded}
-          onToggleExpand={toggleExpand} onUpdate={updateEntry} onDelete={deleteEntry} onAdd={addEntry}
-        />
+      <div className={`${s.panel} game-journey__nested-panel`} role="dialog" aria-modal="true" aria-labelledby="wbe-title"
+        onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+        <Toolbar tab={tab} onTab={changeTab} books={books} selected={book?.id ?? 'world'} onSelect={selectBook} dirty={dirty}
+          onClose={close} onImport={() => importEntries('merge')} onAdd={addEntry} onSave={handleSave}
+          onExport={() => downloadJSON(JSON.stringify({
+            worldBookEntries: entries, worldBookBudget: book ? book.budget : primaryBudget,
+          }, null, 2), `${book?.name || worldId}_entries.json`)} />
+        <input ref={fileInputRef} type="file" accept=".json" hidden onChange={readImport} />
+        {confirmClose && <div className={s.actions} role="alert">
+          还有未保存的修改
+          <button className="wbe-btn" onClick={() => setConfirmClose(false)}>继续编辑</button>
+          <button className="wbe-btn" onClick={onClose}>放弃修改</button>
+        </div>}
+        {notice && <div role="status" className={s.notice}>{notice}</div>}
+        {tab === 'entries' && <EntryList key={`${selected}-${revision}`} entries={entries} hits={hits}
+          focusUid={focusUid} onAdd={addEntry}
+          onUpdate={(uid, patch) => setEntries(entries.map(e => e.uid === uid ? { ...e, ...patch } : e))}
+          onDelete={uid => setEntries(entries.filter(e => e.uid !== uid || e.constant))} />}
+        {!library && (tab === 'settings' || tab === 'library') && <div className={s.emptyState}>附加书库读取失败，已保留原数据。</div>}
+        {library && tab === 'settings' && <ScanSettings context={context} library={library} onChange={updateLibrary} primaryBudget={primaryBudget} />}
+        {library && tab === 'library' && <BookLibrary context={context} library={library}
+          onChange={updateLibrary} onAttach={() => importEntries('attach')} onSelect={selectBook} />}
+        {tab === 'report' && <ScanReport record={record} entries={primary} books={books} />}
       </div>
     </div>
   );

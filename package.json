@@ -1,6 +1,6 @@
 {
   "name": "omni-plane-travels",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "AI-Powered Interactive Fiction Engine — 小说拆解、剧情导演、多世界观与编译式记忆系统",
   "type": "module",
   "private": true,
@@ -8,6 +8,7 @@
     "dev": "bun run server.ts",
     "build": "bun run build.ts",
     "test": "bun test",
+    "test:module-flow": "bun test --timeout 30000 src/context/createJourney.test.ts src/data/professions/professionLibrary.test.ts src/gameplay/abilitySystem.test.ts src/__tests__/saveCompat.test.ts src/core/core.test.ts src/engine/turn/moduleFlow.test.ts src/engine/turnLifecycle.test.ts src/engine/mainPrompt.baseline.test.ts src/gameplay/moduleRuntime/contextRouter.test.ts src/gameplay/combatNarrativeBoundary.test.ts src/gameplay/combatRuntime.test.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:server": "tsc -p tsconfig.server.json",
     "typecheck:server-tests": "tsc -p tsconfig.server-tests.json",

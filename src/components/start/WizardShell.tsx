@@ -16,11 +16,14 @@ import Astrolabe from './orrery/Astrolabe';
 import { useDialog } from '../shared/Dialog';
 import PortraitEditor,{ getPortraitSource } from './PortraitEditor';
 import StepProfessionTalents from './StepProfessionTalents';
+import StepTimelineSelect from './StepTimelineSelect';
+import { getWorldTimelines, resolveWorldTimeline } from '../../time/timelines';
+import type { WorldTimelineDef } from '../../data/worlds-schema';
 import type { ProfessionModuleSchema,ProfessionWorldBinding } from '../../modules/schema';
 import { validateProfessionSelection } from '../../gameplay/profession';
 import { getCreationStepLayout } from './creationStepLayout';
 import { isProfessionBinding,resolveProfessionBinding } from '../../data/professions';
-import { isProfessionModuleEnabled } from '../../gameplay/profession/featureGate';
+import { hasProfessionContent, isProfessionModuleEnabled } from '../../gameplay/profession/featureGate';
 import type { CombatRiskMode } from '../../gameplay/protocols';
 import {
 computeCreationSpending,
@@ -114,7 +117,8 @@ export default function WizardShell({
   const showDifficulty = Boolean(combatModule || statModule || professionModule);
   const hasCombat = Boolean(combatModule);
   const resolvedProfessionConfig = professionModule ? resolveProfessionBinding(professionModule.moduleConfig) : undefined;
-  const professionConfig: ProfessionModuleSchema | undefined = resolvedProfessionConfig?.professions.length ? resolvedProfessionConfig : undefined;
+  const professionConfig = hasProfessionContent(resolvedProfessionConfig) ? resolvedProfessionConfig : undefined;
+  const hasProfessionTree = Boolean(professionConfig?.professions.length);
   const previousWorldRef = useRef(selectedWorld);
   // 换世界时清空创建期字段，避免上一世界的加点/天赋/抽卡泄漏到新世界。
   // 首次挂载不清空，保留导入预设和当前向导草稿。
@@ -130,13 +134,19 @@ export default function WizardShell({
       creationDrawCount: undefined,
       creationDrawnTalentIds: undefined,
       moduleInitData: undefined,
+      timelineId: undefined,
+      directorRole: undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedWorld]);
-  const stepLayout = getCreationStepLayout(Boolean(professionConfig));
-  const stepLabels = stepLayout.labels;
+  const timelines = getWorldTimelines(selectedWorldDef);
+  const hasTimeline = timelines.length > 0;
+  const selectedTimeline = resolveWorldTimeline(selectedWorldDef, personalInfo.timelineId);
+  const stepLayout = getCreationStepLayout(Boolean(professionConfig), hasTimeline);
+  const stepLabels = stepLayout.labels.map((label, index) =>
+    !hasProfessionTree && index + 1 === stepLayout.professionStep ? '先天天赋' : label);
   const currentStep = Math.min(Math.max(step, 1), stepLabels.length);
-  const { professionStep, loadoutStep, historyStep, confirmStep } = stepLayout;
+  const { professionStep, loadoutStep, timelineStep, historyStep, confirmStep } = stepLayout;
   const selectedWorldScene = selectedWorldDef ? resolveWorldArtwork(selectedWorldDef).src : undefined;
   const identityReady = Boolean(personalInfo.name.trim() && personalInfo.gender && personalInfo.age.trim());
   const hasHistory = segmentDefs.some(def => segments[def.id]?.trim());
@@ -247,9 +257,9 @@ export default function WizardShell({
         <section className="creation-ritual-shell__paper">
           <DawnFrameV4 mode="panel" className="creation-ritual-shell__paper-frame" ariaLabel="世界降临仪式主纸面">
             <AmbientParticleLayer />
-            <section className={`creation-ritual-shell__stage is-step-${currentStep === historyStep ? 3 : currentStep === confirmStep ? 4 : currentStep === 1 ? 1 : 2}`}>
+            <section className={`creation-ritual-shell__stage is-step-${currentStep === historyStep ? 3 : currentStep === confirmStep ? 4 : currentStep === 1 ? 1 : 2}${currentStep === timelineStep ? ' is-timeline' : ''}`}>
           <div className="creation-ritual-shell__anchor">
-            {currentStep === 1 ? null : currentStep === historyStep ? null : currentStep === confirmStep ? (
+            {currentStep === 1 || currentStep === historyStep || currentStep === timelineStep ? null : currentStep === confirmStep ? (
               <div className="departure-gate-preview">
                 <div className="departure-gate-preview__scene" style={selectedWorldScene ? { backgroundImage: `url("${selectedWorldScene}")` } : undefined} aria-hidden="true" />
                 <span className="pl-gate" aria-hidden="true"><i className="pl-gate__arch" /><i className="pl-gate__keystone" /><i className="pl-gate__sill" /></span>
@@ -292,6 +302,7 @@ export default function WizardShell({
                 allWorlds={allWorlds}
                 worldEntry={worldEntry}
                 hasProfessionStep={Boolean(professionConfig)}
+                hasProfessionTree={hasProfessionTree}
                 difficultyContent={showDifficulty ? (
                   <section className="ritual-difficulty-section" aria-label="降临难度">
                     <div className="ritual-form-section__heading">
@@ -337,8 +348,33 @@ export default function WizardShell({
                 allWorlds={allWorlds}
                 worldEntry={worldEntry}
                 hasProfessionStep={Boolean(professionConfig)}
+                hasProfessionTree={hasProfessionTree}
                 onModalStateChange={setModalOpen}
-                onNext={() => setStep(historyStep)} onPrev={() => setStep(professionConfig ? professionStep : 1)}
+                onNext={() => setStep(hasTimeline ? timelineStep : historyStep)} onPrev={() => setStep(professionConfig ? professionStep : 1)}
+              />
+            )}
+            {hasTimeline && selectedWorldDef && currentStep === timelineStep && (
+              <StepTimelineSelect
+                world={selectedWorldDef}
+                timelines={timelines}
+                selectedTimelineId={selectedTimeline?.id ?? timelines[0]!.id}
+                onSelect={(timeline: WorldTimelineDef) => {
+                  const directorSource = selectedWorldDef.directorSource;
+                  const nextDirectorRole = directorSource && timeline.directorStageId
+                    ? {
+                        definitionId: personalInfo.directorRole?.definitionId ?? directorSource.definitionId,
+                        version: personalInfo.directorRole?.version ?? directorSource.version,
+                        mode: personalInfo.directorRole?.mode ?? 'custom',
+                        ...(personalInfo.directorRole?.actorId ? { actorId: personalInfo.directorRole.actorId } : {}),
+                        startStageId: timeline.directorStageId,
+                      }
+                    : personalInfo.directorRole;
+                  setPersonalInfo({
+                    ...personalInfo,
+                    timelineId: timeline.id,
+                    ...(nextDirectorRole ? { directorRole: nextDirectorRole } : {}),
+                  });
+                }}
               />
             )}
             {currentStep === historyStep && (
@@ -353,7 +389,7 @@ export default function WizardShell({
                 onLoadPreset={onLoadPreset}
                 onModalStateChange={setModalOpen}
                 onStartGame={() => setStep(confirmStep)}
-                onPrev={() => setStep(loadoutStep)}
+                onPrev={() => setStep(hasTimeline ? timelineStep : loadoutStep)}
               />
             )}
             {currentStep === confirmStep && (
@@ -361,10 +397,12 @@ export default function WizardShell({
                 showNavigation={false}
                 personalInfo={personalInfo}
                 segmentDefs={segmentDefs} segments={segments}
-                      selectedWorldName={selectedWorldName}
+                selectedWorldName={selectedWorldName}
+                selectedTimeline={selectedTimeline}
                 worldSummary={selectedWorldDef?.description}
                 portraitSource={getPortraitSource(personalInfo)}
                 hasProfession={Boolean(professionConfig)}
+                hasProfessionTree={hasProfessionTree}
                 hasCombat={Boolean(combatModule)}
                 showDifficulty={showDifficulty}
                 combatRiskMode={personalInfo.combatRiskMode ?? 'normal'}

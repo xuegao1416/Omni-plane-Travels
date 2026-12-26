@@ -366,7 +366,8 @@ async function executeNovelAnalysis(params: NovelAnalysisOptions): Promise<{ dat
     forceOverview: forceOverview, reExtractEvidence: params.reExtractEvidence,
     retrieval: params.embedding?.identity ?? params.embedding?.model ?? 'basic' });
   const activePartIds = new Set(plan.batches.flatMap(batch => batch.parts.map(part => part.id)));
-  const batchArtifacts = new Map((params.reExtractEvidence ? [] : dataset.preparation?.batches ?? []).filter(batch => batch.presetFingerprint === presetFingerprint && batch.sources?.every(source => plan.units.some(unit => unit.id === source.unitId && unit.sourceHash === source.sourceHash))).map(batch => [batch.batchId, batch]));
+  const unitHashes = new Map(plan.units.map(unit => [unit.id, unit.sourceHash]));
+  const batchArtifacts = new Map((params.reExtractEvidence ? [] : dataset.preparation?.batches ?? []).filter(batch => batch.presetFingerprint === presetFingerprint && batch.sources?.every(source => unitHashes.get(source.unitId) === source.sourceHash)).map(batch => [batch.batchId, batch]));
   const partNotes = new Map([...batchArtifacts.values()].flatMap(batch => batch.parts.filter(part => activePartIds.has(part.partId)).map(part => [part.partId, part.evidence] as const)));
   const saveHeader = async (generatedMaterial?: NovelStaticMaterial, archives?: NovelArchiveRecord[]) => {
     dataset = await saveNovelAnalysisResult(dataset, sourceIdentity, { generatedMaterial, archives });

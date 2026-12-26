@@ -5,7 +5,9 @@ import {
   createWorldClock,
   estimateTurnMinutes,
   ensureWorldClockOnGameState,
+  formatEraChangesText,
   formatWorldClock,
+  parseEraChangesText,
   getTimeSystemFromWorld,
   getWorldClockPeriodKeys,
   inferNarrativeTimeAdvance,
@@ -208,12 +210,27 @@ describe('authoritative world clock v2', () => {
     })).toBeNull();
   });
 
-  test('accepts model-only implicit judgment only with concrete evidence', () => {
+  test('accepts short model receipts without evidence, but longer ones still need concrete evidence', () => {
     const config = normalizeTimeSystemConfig({ mode: 'relative' });
     const clock = createWorldClock(config);
+    // 模型常漏写 evidence；短时推进直接采信，否则时钟会整轮不动。
     expect(resolveTurnTimeAdvance({
       rawResponse: '<TimeAdvance>{"minutes":60,"reason":"自然经过一小时"}</TimeAdvance>',
       narrativeText: '两人继续站在原地交谈。',
+      userText: '继续',
+      clock,
+      config,
+    })).toMatchObject({ minutes: 60, source: 'ai' });
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":600,"reason":"长时间交谈","evidence":"剧情推进"}</TimeAdvance>',
+      narrativeText: '两人继续站在原地交谈。',
+      userText: '继续',
+      clock,
+      config,
+    })).toBeNull();
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":45}</TimeAdvance>',
+      narrativeText: '',
       userText: '继续',
       clock,
       config,
@@ -235,6 +252,123 @@ describe('authoritative world clock v2', () => {
     const noonConfig = normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 1, hour: 13, minute: 0 } });
     expect(inferNarrativeTimeAdvance('午睡后醒来。', createWorldClock(noonConfig), noonConfig)).toMatchObject({ minutes: 60 });
     expect(inferNarrativeTimeAdvance('准备睡下，但尚未入睡。', createWorldClock(noonConfig), noonConfig)).toBeNull();
+  });
+
+  test('a phase word confirms a consistent receipt instead of snapping the clock to the phase hour', () => {
+    const at = (hour: number, minute = 0) => normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 1, hour, minute } });
+    const noon = at(12);
+    // 饭后下楼沿街走了 25 分钟，正文写到「午后」：落在午后范围内，采信 25 分钟，而不是跳到 14:00。
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":25,"reason":"饭后下楼走到街口","evidence":"下楼离开"}</TimeAdvance>',
+      narrativeText: '两人走出酒楼，午后的热浪迎面扑来。',
+      userText: '走吧', clock: createWorldClock(noon), config: noon,
+    })).toMatchObject({ minutes: 25, source: 'ai' });
+    // 回执与正文时段明显矛盾时，仍以正文时段为准。
+    const afternoon = at(13);
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":10,"reason":"说了几句话"}</TimeAdvance>',
+      narrativeText: '他们一路说笑，不知不觉夕阳西斜，暮色四合。',
+      userText: '继续', clock: createWorldClock(afternoon), config: afternoon,
+    })).toMatchObject({ minutes: 5 * 60, source: 'narrative' });
+    // 睡了一夜：回执落在清晨范围内就采信。
+    const night = at(21);
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":600,"reason":"睡到天明","evidence":"一觉醒来天已大亮"}</TimeAdvance>',
+      narrativeText: '他沉沉睡下。一觉醒来，清晨的鸟鸣已经响成一片。',
+      userText: '睡觉', clock: createWorldClock(night), config: night,
+    })).toMatchObject({ minutes: 600, source: 'ai' });
+  });
+
+  test('an overnight scene does not add another day when the clock has already reached the morning', () => {
+    const dawn = normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 2, hour: 5, minute: 0 } });
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":120,"reason":"相拥至天明","evidence":"晨曦微光浮现"}</TimeAdvance>',
+      narrativeText: '下半夜两人相拥而眠，直到天色渐渐亮了起来，一夜就这样过去。',
+      userText: '继续', clock: createWorldClock(dawn), config: dawn,
+    })).toMatchObject({ minutes: 120, source: 'ai' });
+  });
+
+  test('reads 时辰 and 刻钟 as durations but not degree adverbs like 十分', () => {
+    const config = normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 1, hour: 8, minute: 0 } });
+    const clock = createWorldClock(config);
+    expect(inferNarrativeTimeAdvance('他心里十分后悔，却没有开口。', clock, config)).toBeNull();
+    expect(inferNarrativeTimeAdvance('约莫半个时辰后，马车停在了城门口。', clock, config)).toMatchObject({ minutes: 60 });
+    expect(inferNarrativeTimeAdvance('两刻钟后，茶凉了。', clock, config)).toMatchObject({ minutes: 30 });
+  });
+
+  test('formats and parses era changes so a reign title can switch mid-calendar', () => {
+    const months = Array.from({ length: 12 }, (_, index) => ({ name: `${index + 1}月`, days: 30 }));
+    const config = normalizeTimeSystemConfig({
+      mode: 'custom', calendarName: '大宋历', eraName: '元祐', months,
+      eras: parseEraChangesText('9:绍圣，12：元符'),
+      start: { year: 3, month: 4, day: 1, hour: 8, minute: 0 },
+    });
+    expect(formatEraChangesText(config.eras)).toBe('9:绍圣, 12:元符');
+    expect(formatWorldClock(createWorldClock(config), config)).toContain('元祐 3年');
+    const edited = reconcileEditedWorldClock(createWorldClock(config), config, '绍圣 1年·4月·第25日 13:30');
+    expect(formatWorldClock(edited, config)).toContain('绍圣 1年·4月·第25日 13:30');
+    expect(formatWorldClock(advanceWorldClock(edited, config, 3 * 360 * 1_440), config)).toContain('元符 1年');
+    // 没有配置年号更替的世界照旧显示。
+    const plain = normalizeTimeSystemConfig({ mode: 'custom', calendarName: '大宋历', eraName: '元祐', months, start: { year: 3, month: 4, day: 1, hour: 8, minute: 0 } });
+    expect(plain.eras).toBeUndefined();
+    expect(formatWorldClock(advanceWorldClock(createWorldClock(plain), plain, 6 * 360 * 1_440), plain)).toContain('元祐 9年');
+  });
+
+  test('follows a date stated in narration, but not scheduled, quoted or far-off dates', () => {
+    const months = Array.from({ length: 12 }, (_, index) => ({ name: `${index + 1}月`, days: 30 }));
+    const config = normalizeTimeSystemConfig({
+      mode: 'custom', calendarName: '大宋历', eraName: '元祐', months, eras: [{ name: '绍圣', startYear: 9 }],
+      start: { year: 9, month: 4, day: 18, hour: 21, minute: 30 },
+    });
+    const clock = createWorldClock(config);
+    // 日期之后写到了黄昏：日期取正文，钟点取黄昏。
+    expect(inferNarrativeTimeAdvance('天刚亮便出了城。今天是四月二十，距离大会只剩十五天。马队一直奔到黄昏。', clock, config))
+      .toMatchObject({ minutes: 1_440 + 20 * 60 + 30, targetPhase: 'dusk' });
+    // 带年号的日期换算成历法年份；只写日期时沿用当前钟点。
+    expect(inferNarrativeTimeAdvance('绍圣元年四月二十五日，船到扬州。', clock, config)).toMatchObject({ minutes: 7 * 1_440, dayOnly: true });
+    expect(inferNarrativeTimeAdvance('少室山的群雄大会定在五月初五。', clock, config)).toBeNull();
+    expect(inferNarrativeTimeAdvance('英雄帖上写着，定于今年五月初五在少室山相会。', clock, config)).toBeNull();
+    expect(inferNarrativeTimeAdvance('童姥说：“今日是四月二十。”', clock, config)).toBeNull();
+    expect(inferNarrativeTimeAdvance('今天是八月初一。', clock, config)).toBeNull();
+    // 只写了日期时，落在那一天的回执决定钟点。
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":2000,"reason":"赶路两日","evidence":"两天后抵达"}</TimeAdvance>',
+      narrativeText: '今天是四月二十。赶路两天之后，城门就在眼前。',
+      userText: '赶路', clock, config,
+    })).toMatchObject({ minutes: 2000, source: 'ai' });
+  });
+
+  test('a written duration is a floor: a longer receipt or a later phase word extends it', () => {
+    const at = (hour: number) => normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 1, hour, minute: 0 } });
+    const dawn = at(6);
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":4320,"reason":"历时三昼夜抵达","evidence":"持续了两天两夜，第三天夕阳落下时望见城池"}</TimeAdvance>',
+      narrativeText: '这一路疾驰，整整持续了两天两夜。到了第三天中午，众人的嘴唇都干裂了。',
+      userText: '出发', clock: createWorldClock(dawn), config: dawn,
+    })).toMatchObject({ minutes: 4320, source: 'ai' });
+    expect(resolveTurnTimeAdvance({
+      rawResponse: '<TimeAdvance>{"minutes":60,"reason":"赶路"}</TimeAdvance>',
+      narrativeText: '过了三个时辰，队伍才抵达渡口。',
+      userText: '赶路', clock: createWorldClock(dawn), config: dawn,
+    })).toMatchObject({ minutes: 360, source: 'narrative' });
+    const early = at(5);
+    expect(inferNarrativeTimeAdvance('连续奔行两个时辰后，队伍在茶摊歇脚。半个时辰后，驳船靠了岸。黄昏时分，陕州城被甩在身后。夜色笼罩下，他们抵达龙门隘口。',
+      createWorldClock(early), early)).toMatchObject({ minutes: 16 * 60, targetPhase: 'night', bound: 'floor' });
+  });
+
+  test('reads night watches and an evening-to-dawn progression', () => {
+    const at = (hour: number, minute = 0) => normalizeTimeSystemConfig({ mode: 'relative', start: { year: 1, month: 1, day: 1, hour, minute } });
+    const afternoon = at(16, 45);
+    expect(inferNarrativeTimeAdvance('更夫的铜锣声隐隐响起。已经是定更天了。', createWorldClock(afternoon), afternoon)).toMatchObject({ minutes: 135, targetPhase: 'evening' });
+    expect(inferNarrativeTimeAdvance('窗外的更声敲的是二更天。', createWorldClock(afternoon), afternoon)).toMatchObject({ minutes: 255, targetPhase: 'night' });
+    expect(inferNarrativeTimeAdvance('他把旧刀一更换，便出了门。', createWorldClock(afternoon), afternoon)).toBeNull();
+    // 时钟落后停在上午，正文却从二更一路写到第二天清晨：推进到下一个清晨。
+    const morning = at(9, 30);
+    expect(inferNarrativeTimeAdvance('窗外敲的是二更天。他闭上眼，一夜无梦。清晨的冷风扑面而来。', createWorldClock(morning), morning))
+      .toMatchObject({ minutes: 19 * 60 + 30, targetPhase: 'dawn', dayOffset: 1 });
+    // 时钟刚到天亮时不再多算一天。
+    const dawn = at(5, 30);
+    expect(inferNarrativeTimeAdvance('窗外敲的是二更天。他闭上眼，一夜无梦。清晨的冷风扑面而来。', createWorldClock(dawn), dawn)).toBeNull();
   });
 
   test('uses calendarName as the custom era display fallback', () => {

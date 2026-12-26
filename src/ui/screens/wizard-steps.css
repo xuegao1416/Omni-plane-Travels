@@ -105,8 +105,8 @@
 
 /* Difficulty cards */
 .ritual-difficulty-section { margin: 14px 0; }
-.ritual-difficulty-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ritual-difficulty-card { position: relative; display: grid; gap: 4px; padding: 12px; border: 0; border-radius: 4px; cursor: pointer; text-align: left; color: var(--text-secondary); background: var(--pk-well); box-shadow: var(--pk-well-edge); transition: box-shadow .25s, background .25s; }
+.ritual-difficulty-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ritual-difficulty-card { position: relative; display: grid; gap: 4px; min-width: 0; padding: 12px; border: 0; border-radius: 4px; cursor: pointer; text-align: left; color: var(--text-secondary); background: var(--pk-well); box-shadow: var(--pk-well-edge); transition: box-shadow .25s, background .25s; }
 .ritual-difficulty-card strong { color: rgb(var(--d-cream, 242, 227, 189)); font: 600 14px/1.2 var(--pl-font-serif); }
 .ritual-difficulty-card small { color: var(--text-muted); font-size: 11px; line-height: 1.45; }
 .ritual-difficulty-card__tier { font: 700 10px/1 var(--pl-font-display); letter-spacing: .2em; color: rgba(var(--d-gold, 233, 207, 150), .7); }

@@ -1,5 +1,6 @@
 import { describe,expect,test } from 'bun:test';
 import { hasEnabledSystemModule } from './WorldHallView';
+import { BUILTIN_WORLD_ORDER,planeCode } from './orrery/worldVisuals';
 import type { WorldModule } from '../../data/worlds-schema';
 import { WORLDS } from '../../data/worldLoader';
 
@@ -18,8 +19,25 @@ describe('built-in world source data', () => {
     expect(WORLDS.find((world) => world.id === 'desire_metropolis')?.name).toBe('烟火人间');
   });
 
-  test('keeps structured system configuration for all six built-in worlds', () => {
-    expect(WORLDS).toHaveLength(6);
+  test('places warhammer_40k and fanren_xiuxian first and second across built-in ordering and plane codes', () => {
+    expect(BUILTIN_WORLD_ORDER.slice(0, 2)).toEqual(['warhammer_40k', 'fanren_xiuxian']);
+    expect(WORLDS.slice(0, 2).map((world) => world.id)).toEqual(['warhammer_40k', 'fanren_xiuxian']);
+    expect(planeCode(0)).toBe('P-01');
+    expect(planeCode(1)).toBe('P-02');
+  });
+
+  test('keeps structured system configuration for all eight built-in worlds', () => {
+    expect(WORLDS).toHaveLength(8);
+    expect(WORLDS.find((world) => world.id === 'fanren_xiuxian')?.directorSource).toEqual({
+      definitionId: 'builtin:fanren_xiuxian',
+      version: '1.0.0',
+      startStageId: 'stage_qixuan',
+    });
+    expect(WORLDS.find((world) => world.id === 'warhammer_40k')?.directorSource).toEqual({
+      definitionId: 'builtin:warhammer_40k',
+      version: '1.0.0',
+      startStageId: 'stage_m41_twilight',
+    });
     for (const world of WORLDS) {
       expect(world.modules?.every((module) => typeof module !== 'string' && module.enabled)).toBe(true);
       expect(world.modules?.some((module) => typeof module !== 'string' && (module.moduleConfig || module.initialState))).toBe(true);

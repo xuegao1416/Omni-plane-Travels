@@ -21,16 +21,19 @@
 .map2d--modern { background: linear-gradient(180deg, #dfe5ea, #cfd8df); }
 .map2d--scifi {
   background:
-    radial-gradient(1px 1px at 12% 18%, rgba(190, 240, 255, .8), transparent 60%),
-    radial-gradient(1px 1px at 78% 34%, rgba(190, 240, 255, .6), transparent 60%),
-    radial-gradient(1.4px 1.4px at 46% 82%, rgba(255, 190, 250, .7), transparent 60%),
-    radial-gradient(ellipse 80% 70% at 50% 50%, #071a2e, #02060d 75%);
+    radial-gradient(1px 1px at 12% 18%, rgba(236, 228, 210, .8), transparent 60%),
+    radial-gradient(1px 1px at 78% 34%, rgba(200, 222, 255, .6), transparent 60%),
+    radial-gradient(1.4px 1.4px at 46% 82%, rgba(255, 214, 170, .7), transparent 60%),
+    radial-gradient(1px 1px at 88% 76%, rgba(236, 228, 210, .55), transparent 60%),
+    radial-gradient(1px 1px at 6% 64%, rgba(200, 222, 255, .5), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 82% 12%, rgba(110, 40, 120, .12), transparent 70%),
+    radial-gradient(ellipse 80% 70% at 50% 50%, #0a1424, #020409 75%);
 }
 .map2d--compact { cursor: pointer; }
 
 .map2d-sheet { fill: #ead9b0; }
 .map2d--modern .map2d-sheet { fill: #eeebe3; }
-.map2d--scifi .map2d-sheet { fill: #030914; stroke: rgba(62, 232, 255, .25); stroke-width: .8; }
+.map2d--scifi .map2d-sheet { fill: #04070f; stroke: rgba(217, 174, 95, .32); stroke-width: .8; }
 .map2d-sheet--loading { animation: map2d-loading 1.6s ease-in-out infinite; }
 @keyframes map2d-loading { 50% { opacity: .65; } }
 .map2d__loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
@@ -41,20 +44,25 @@
 .map2d-coast-back { fill: none; stroke: #f4e7c7; stroke-width: 3.4; stroke-linejoin: round; opacity: .7; }
 .map2d-coast { fill: none; stroke: #3a2817; stroke-width: 1.35; stroke-linejoin: round; stroke-linecap: round; }
 .map2d--modern .map2d-coast { stroke: #7fb2da; stroke-width: 1.1; }
-.map2d--scifi .map2d-coast { stroke: #3ee8ff; stroke-width: .9; opacity: .75; }
+.map2d--scifi .map2d-coast { stroke: #7fd4dc; stroke-width: .9; opacity: .75; }
 .map2d-contour { fill: none; stroke: rgba(60, 50, 40, .12); stroke-width: .6; }
 .map2d-contour.is-major { stroke: rgba(60, 50, 40, .2); }
-.map2d--scifi .map2d-contour { stroke: rgba(62, 232, 255, .16); stroke-width: .55; }
-.map2d--scifi .map2d-contour.is-major { stroke: rgba(62, 232, 255, .3); }
+.map2d--scifi .map2d-contour { stroke: rgba(127, 212, 220, .16); stroke-width: .55; }
+.map2d--scifi .map2d-contour.is-major { stroke: rgba(127, 212, 220, .3); }
 .map2d-river { fill: none; stroke: #4b7685; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .map2d--modern .map2d-river { stroke: #8cc3ec; opacity: 1; }
 .map2d-border { fill: none; stroke: #8e2a1a; stroke-width: 1.1; stroke-dasharray: 5 2.4 1.2 2.4; stroke-linecap: round; opacity: .62; }
 .map2d--modern .map2d-border { stroke: #9aa3ad; stroke-width: .9; stroke-dasharray: 4 3; opacity: .8; }
-.map2d--scifi .map2d-border { stroke: #ff5cdc; stroke-width: .8; stroke-dasharray: 2 4; opacity: .55; }
+.map2d--scifi .map2d-border { stroke: #d9ae5f; stroke-width: .7; stroke-dasharray: .5 4.5; stroke-linecap: round; opacity: .5; }
 .map2d-park { fill: #a9d39a; opacity: .7; }
-.map2d-asteroid { fill: rgba(120, 90, 50, .5); stroke: rgba(255, 196, 120, .55); stroke-width: .35; }
-.map2d-asteroid.is-large { fill: rgba(150, 110, 60, .55); stroke: rgba(255, 210, 140, .8); stroke-width: .5; }
-.map2d-urban-glow { fill: rgba(62, 232, 255, .05); stroke: rgba(62, 232, 255, .45); stroke-width: .7; stroke-dasharray: 1 2; }
+.map2d-asteroid { fill: rgba(96, 78, 56, .42); stroke: rgba(226, 190, 140, .32); stroke-width: .3; }
+.map2d-asteroid.is-large { fill: rgba(120, 94, 62, .5); stroke: rgba(236, 204, 150, .5); stroke-width: .4; }
+/* Space charts: faint polar astrogation net over the star field. */
+.map2d-astro__ring { fill: none; stroke: rgba(127, 212, 220, .06); stroke-width: .6; stroke-dasharray: 1 3; }
+.map2d-astro__ring.is-major { stroke: rgba(127, 212, 220, .1); stroke-dasharray: none; }
+.map2d-astro__spoke { stroke: rgba(127, 212, 220, .045); stroke-width: .6; }
+.map2d-astro__spoke.is-major { stroke: rgba(217, 174, 95, .08); }
+.map2d-urban-glow { fill: rgba(127, 212, 220, .05); stroke: rgba(127, 212, 220, .45); stroke-width: .7; stroke-dasharray: 1 2; }
 
 /* region names */
 .map2d-region text { pointer-events: none; }
@@ -62,7 +70,7 @@
 .map2d-region--ancient.is-water text { fill: rgba(40, 78, 90, .62); font-style: italic; font-weight: 600; }
 .map2d-region--modern text { fill: rgba(105, 112, 122, .82); font-family: var(--pl-font-ui); font-weight: 600; paint-order: stroke; stroke: rgba(255, 255, 255, .7); stroke-width: 2.4px; }
 .map2d-region--modern.is-water text { fill: rgba(56, 120, 176, .7); font-style: italic; }
-.map2d-region--scifi text { fill: rgba(62, 232, 255, .7); font-family: var(--pl-font-ui); font-weight: 600; }
+.map2d-region--scifi text { fill: rgba(226, 194, 128, .66); font-family: var(--pl-font-serif); font-weight: 600; paint-order: stroke; stroke: rgba(3, 5, 11, .78); stroke-width: 3px; stroke-linejoin: round; }
 
 /* routes */
 .map2d-route { pointer-events: none; }
@@ -70,10 +78,10 @@
 .map2d-route.is-hidden > path:last-of-type { opacity: .55; }
 .map2d-walked { stroke: rgba(155, 47, 29, .35); stroke-linecap: round; }
 .map2d--modern .map2d-walked { stroke: rgba(26, 115, 232, .28); }
-.map2d--scifi .map2d-walked { stroke: rgba(255, 92, 220, .35); }
+.map2d--scifi .map2d-walked { stroke: rgba(228, 182, 96, .35); }
 .map2d-planned { stroke: #c7362a; stroke-dasharray: 2 5; stroke-linecap: round; animation: map2d-dash 1.2s linear infinite; }
 .map2d--modern .map2d-planned { stroke: #1a73e8; stroke-dasharray: 1 6; stroke-width: 4px; }
-.map2d--scifi .map2d-planned { stroke: #ff5cdc; stroke-dasharray: 3 6; }
+.map2d--scifi .map2d-planned { stroke: #e4b660; stroke-dasharray: 3 6; }
 .map2d-route-selected { stroke: rgba(255, 196, 64, .55); stroke-linecap: round; }
 .map2d-flow { animation: map2d-dash 1.6s linear infinite; }
 @keyframes map2d-dash { to { stroke-dashoffset: -32; } }
@@ -99,8 +107,8 @@
 @keyframes map2d-bob { 50% { transform: translateY(-2.4px); } }
 .map2d-selection--modern .map2d-selection__halo { fill: rgba(26, 115, 232, .16); }
 .map2d-selection--modern .map2d-selection__ring { stroke: #1a73e8; stroke-width: 2; stroke-dasharray: none; animation: none; }
-.map2d-selection--scifi .map2d-selection__ring { fill: rgba(230, 255, 79, .05); stroke: #e6ff4f; stroke-width: 1; stroke-dasharray: 4 3; animation-duration: 1.6s; }
-.map2d-selection--scifi .map2d-selection__brackets { fill: none; stroke: #e6ff4f; stroke-width: 1.4; stroke-linecap: square; }
+.map2d-selection--scifi .map2d-selection__ring { fill: rgba(244, 220, 156, .05); stroke: #f4dc9c; stroke-width: 1; stroke-dasharray: 4 3; animation-duration: 1.6s; }
+.map2d-selection--scifi .map2d-selection__brackets { fill: none; stroke: #f4dc9c; stroke-width: 1.4; stroke-linecap: square; }
 .map2d-selection.is-linking .map2d-selection__ring, .map2d-selection.is-linking .map2d-selection__brackets { stroke: #f2b233; }
 .map2d-selection.is-linking .map2d-selection__arrow path { fill: #d98a1c; }
 .map2d-selection--modern.is-linking .map2d-selection__halo { fill: rgba(242, 178, 51, .2); }
@@ -125,7 +133,7 @@
 .map2d-feature-labels--ancient .map2d-feature-label.is-peak { fill: #5a3b1c; font-weight: 600; letter-spacing: .12em; }
 .map2d-feature-labels--ancient .map2d-feature-label.is-range { fill: rgba(90, 59, 28, .78); font-weight: 600; letter-spacing: .9em; }
 .map2d-feature-labels--modern .map2d-feature-label.is-range { fill: #8b7b62; font-weight: 600; letter-spacing: .5em; }
-.map2d-feature-labels--scifi .map2d-feature-label { font-family: var(--pl-font-ui); fill: rgba(127, 216, 255, .85); stroke: rgba(2, 8, 18, .9); stroke-width: 2px; letter-spacing: .2em; }
+.map2d-feature-labels--scifi .map2d-feature-label { font-family: var(--pl-font-ui); fill: rgba(163, 212, 222, .85); stroke: rgba(2, 8, 18, .9); stroke-width: 2px; letter-spacing: .2em; }
 .map2d-label--capital { font-weight: 800; letter-spacing: .22em; fill: #1f140a; }
 .map2d-label--city { font-weight: 700; letter-spacing: .12em; }
 .map2d-label.is-current { fill: #8e2414; }
@@ -133,25 +141,25 @@
 .map2d--modern .map2d-label--capital { font-weight: 700; letter-spacing: .04em; fill: #101820; }
 .map2d--modern .map2d-label--city { font-weight: 600; }
 .map2d--modern .map2d-label.is-current { fill: #1a5fc8; font-weight: 700; }
-.map2d--scifi .map2d-label { font-family: var(--pl-font-ui); font-weight: 500; fill: #c8f6ff; stroke: rgba(2, 8, 18, .92); letter-spacing: .1em; }
-.map2d--scifi .map2d-label--capital { fill: #ffd6f6; font-weight: 700; }
-.map2d--scifi .map2d-label.is-current { fill: #ff8ae6; }
+.map2d--scifi .map2d-label { font-family: var(--pl-font-ui); font-weight: 500; fill: #ebe5d6; stroke: rgba(2, 8, 18, .92); letter-spacing: .1em; }
+.map2d--scifi .map2d-label--capital { fill: #f7e3b4; font-weight: 700; }
+.map2d--scifi .map2d-label.is-current { fill: #f2cd84; }
 .map2d-quest circle { fill: #f2b233; stroke: #3a2817; stroke-width: .8; }
 .map2d-quest text { font: 800 6.4px var(--pl-font-ui); fill: #2a1a04; }
 .map2d-people circle { fill: #2f5d50; stroke: #f2e4c1; stroke-width: .8; }
 .map2d-people text { font: 700 5.6px var(--pl-font-ui); fill: #f2e4c1; }
 .map2d--modern .map2d-quest circle { fill: #f2a516; stroke: #fff; }
 .map2d--modern .map2d-people circle { fill: #2f9a6b; stroke: #fff; }
-.map2d--scifi .map2d-quest circle { fill: #02060d; stroke: #e6ff4f; }
-.map2d--scifi .map2d-quest text { fill: #e6ff4f; }
-.map2d--scifi .map2d-people circle { fill: #02060d; stroke: #4fffc4; }
-.map2d--scifi .map2d-people text { fill: #4fffc4; }
+.map2d--scifi .map2d-quest circle { fill: #02060d; stroke: #f4dc9c; }
+.map2d--scifi .map2d-quest text { fill: #f4dc9c; }
+.map2d--scifi .map2d-people circle { fill: #02060d; stroke: #86e0bf; }
+.map2d--scifi .map2d-people text { fill: #86e0bf; }
 
 /* current position */
 .map2d-pulse { fill: none; stroke-width: 1.6; transform-box: fill-box; transform-origin: center; animation: map2d-pulse 2.4s ease-out infinite; }
 .map2d-current--ancient .map2d-pulse { stroke: #b3321f; }
 .map2d-current--modern .map2d-pulse { stroke: #1a73e8; fill: rgba(26, 115, 232, .18); stroke-width: 0; }
-.map2d-current--scifi .map2d-pulse { stroke: #ff5cdc; }
+.map2d-current--scifi .map2d-pulse { stroke: #e4b660; }
 @keyframes map2d-pulse { 0% { transform: scale(.45); opacity: .95; } 100% { transform: scale(1.35); opacity: 0; } }
 .map2d-seal-text { font: 800 8.6px var(--pl-font-serif); fill: #fbefd2; }
 .map2d-spin { transform-box: fill-box; transform-origin: center; animation: map2d-spin 14s linear infinite; }
@@ -167,9 +175,9 @@
 .map2d-region-center { cursor: move; }
 .map2d-region-center__diamond { fill: var(--region, #c89b4b); stroke: #fbf3dd; stroke-width: 1.3; stroke-linejoin: round; transition: transform .2s; }
 .map2d--modern .map2d-region-center__diamond { stroke: #fff; }
-.map2d--scifi .map2d-region-center__diamond { fill: rgba(2, 10, 22, .9); stroke: var(--region, #3ee8ff); stroke-width: 1.4; }
+.map2d--scifi .map2d-region-center__diamond { fill: rgba(2, 10, 22, .9); stroke: var(--region, #7fd4dc); stroke-width: 1.4; }
 .map2d-region-center__pip { fill: #fbf3dd; }
-.map2d--scifi .map2d-region-center__pip { fill: var(--region, #3ee8ff); }
+.map2d--scifi .map2d-region-center__pip { fill: var(--region, #7fd4dc); }
 .map2d-region-center:hover .map2d-region-center__diamond { stroke-width: 2; }
 .map2d-region-center__glow { fill: var(--region, #c89b4b); opacity: .22; }
 .map2d-region-radius { cursor: ew-resize; }
@@ -180,16 +188,16 @@
 /* decor */
 .map2d-compass-label { font: 800 11px var(--pl-font-serif); fill: #8e2414; }
 .map2d--modern .map2d-compass-label { font: 700 9px var(--pl-font-ui); fill: #4b5866; }
-.map2d--scifi .map2d-compass-label { font: 700 9px var(--pl-font-ui); fill: #3ee8ff; letter-spacing: .2em; }
+.map2d--scifi .map2d-compass-label { font: 700 9px var(--pl-font-ui); fill: #7fd4dc; letter-spacing: .2em; }
 .map2d-scale-label { font: 600 9px var(--pl-font-serif); fill: #3a2817; dominant-baseline: middle; }
 .map2d--modern .map2d-scale-label { font-family: var(--pl-font-ui); fill: #3c4a58; }
-.map2d--scifi .map2d-scale-label { font-family: var(--pl-font-ui); fill: #3ee8ff; letter-spacing: .12em; }
+.map2d--scifi .map2d-scale-label { font-family: var(--pl-font-ui); fill: #7fd4dc; letter-spacing: .12em; }
 .map2d-cartouche-title { font: 800 19px var(--pl-font-serif); fill: #2f2112; letter-spacing: .5em; }
 .map2d-cartouche-sub { font: 500 8.5px var(--pl-font-ui); fill: #6b5a43; letter-spacing: .16em; }
 .map2d--modern .map2d-cartouche-title { font: 700 16px var(--pl-font-ui); fill: #1f2a33; letter-spacing: .06em; paint-order: stroke; stroke: rgba(255, 255, 255, .85); stroke-width: 3px; }
 .map2d--modern .map2d-cartouche-sub { fill: #5e6b78; letter-spacing: .04em; paint-order: stroke; stroke: rgba(255, 255, 255, .85); stroke-width: 2.4px; }
-.map2d--scifi .map2d-cartouche-title { font: 700 14px var(--pl-font-ui); fill: #c8f6ff; letter-spacing: .32em; }
-.map2d--scifi .map2d-cartouche-sub { font: 500 7.5px var(--pl-font-ui); fill: #3ee8ff; letter-spacing: .28em; }
+.map2d--scifi .map2d-cartouche-title { font: 700 14px var(--pl-font-ui); fill: #ebe5d6; letter-spacing: .32em; }
+.map2d--scifi .map2d-cartouche-sub { font: 500 7.5px var(--pl-font-ui); fill: #7fd4dc; letter-spacing: .28em; }
 
 .map2d.is-moving .map2d-flow, .map2d.is-moving .map2d-planned { animation-play-state: paused; }
 
@@ -262,7 +270,7 @@
 .map-legend-line.is-sea, .map-legend-line.is-river { border-top-color: #3d7f9a; border-top-style: dotted; }
 .map-legend-line.is-trail, .map-legend-line.is-mountain { border-top-style: dotted; }
 .map-legend-line.is-secret, .map-legend-line.is-danger { border-top-color: #d64a3e; }
-.map-legend-line.is-warp, .map-legend-line.is-air { border-top-color: #3ee8ff; }
+.map-legend-line.is-warp, .map-legend-line.is-air { border-top-color: #7fd4dc; }
 
 /* ── 3D canvas & labels ──────────────────────── */
 .map3d { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; }
@@ -296,13 +304,25 @@
 .map3d--modern .map3d-label.is-current::before { content: '● '; color: #1a73e8; }
 .map3d--modern .map3d-region-label { font-family: var(--pl-font-ui); font-size: 15px; letter-spacing: .4em; color: rgba(90, 100, 112, .82); text-shadow: 0 0 6px #fff; }
 .map3d--modern .map3d-region-label.is-water { color: rgba(40, 110, 170, .78); }
-.map3d--scifi .map3d-label { font-family: var(--pl-font-ui); font-weight: 600; color: #c8f6ff; letter-spacing: .14em; text-shadow: 0 0 4px rgba(62, 232, 255, .7); background: rgba(2, 10, 22, .72); border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(62, 232, 255, .45); }
-.map3d--scifi .map3d-label::after { background: rgba(62, 232, 255, .6); }
-.map3d--scifi .map3d-label.is-selected { box-shadow: inset 0 0 0 1px #e6ff4f, 0 0 12px rgba(230, 255, 79, .35); }
-.map3d--scifi .map3d-label--capital { color: #ffd6f6; text-shadow: 0 0 6px rgba(255, 92, 220, .9), 0 0 12px rgba(2, 8, 18, .9); }
-.map3d--scifi .map3d-label.is-current { color: #ff8ae6; }
-.map3d--scifi .map3d-label.is-current::before { content: '◆ '; color: #ff5cdc; }
-.map3d--scifi .map3d-region-label { font-family: var(--pl-font-ui); font-size: 14px; font-weight: 600; letter-spacing: .5em; color: rgba(62, 232, 255, .82); text-shadow: 0 0 8px rgba(62, 232, 255, .6); }
+.map3d--scifi .map3d-label {
+  font-family: var(--pl-font-ui); font-weight: 600; color: #e9e3d3; letter-spacing: .12em; border-radius: 1px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+  background: linear-gradient(180deg, rgba(12, 18, 30, .88), rgba(4, 7, 14, .92));
+  box-shadow: inset 0 0 0 1px rgba(127, 212, 220, .26), inset 0 1px 0 rgba(127, 212, 220, .55), 0 4px 12px rgba(0, 0, 0, .45);
+}
+.map3d--scifi .map3d-label::after { background: rgba(127, 212, 220, .55); }
+.map3d--scifi .map3d-label.is-selected { box-shadow: inset 0 0 0 1px rgba(244, 220, 156, .9), 0 0 14px rgba(244, 220, 156, .28); }
+.map3d--scifi .map3d-label--capital {
+  color: #f6e2b0; text-shadow: 0 0 8px rgba(228, 182, 96, .45), 0 1px 2px #000;
+  background: linear-gradient(180deg, rgba(32, 24, 12, .9), rgba(8, 6, 3, .94));
+  box-shadow: inset 0 0 0 1px rgba(228, 182, 96, .55), inset 0 1px 0 rgba(255, 226, 160, .7), 0 0 16px rgba(228, 182, 96, .16), 0 4px 12px rgba(0, 0, 0, .5);
+}
+.map3d--scifi .map3d-label--capital::after { background: rgba(228, 182, 96, .7); }
+.map3d--scifi .map3d-label.is-current { color: #f2cd84; }
+.map3d--scifi .map3d-label.is-current::before { content: '◆ '; color: #e4b660; }
+.map3d--scifi .map3d-region-label { font-family: var(--pl-font-serif); font-size: 13px; font-weight: 600; letter-spacing: .6em; color: rgba(228, 196, 130, .74); text-shadow: 0 0 10px rgba(0, 0, 0, .95), 0 0 2px #000; }
+.map3d--scifi .map3d-region-label.is-hazard { color: rgba(239, 112, 112, .8); }
+.map3d--scifi .map3d-region-label.is-hazard::before { content: '△ '; letter-spacing: .2em; }
 
 @media (prefers-reduced-motion: reduce) {
   .map-view.is-expanded, .map-view__legend { animation: none; }
@@ -405,3 +425,362 @@
   .map-dossier__card, .map-dossier__exits button, .map-dossier__meter i { animation: none; transition: none; }
 }
 :root[data-effects='off'] .map-dossier__card { animation: none; }
+
+/* ── 2D 大舆图上的局部子地点计数徽章 ─────────────────────────────────── */
+
+.map2d-subcount rect {
+  fill: #2e241b;
+  stroke: #f4ebd8;
+  stroke-width: 1;
+}
+.map2d-subcount text {
+  fill: #f7efe0;
+  font-size: 6.8px;
+  font-weight: 700;
+}
+.map2d--modern .map2d-subcount rect {
+  fill: #2f6db8;
+  stroke: #ffffff;
+}
+.map2d--scifi .map2d-subcount rect {
+  fill: #0f2538;
+  stroke: #7fd4dc;
+}
+.map2d--scifi .map2d-subcount text {
+  fill: #c4e8ea;
+}
+
+/* ── 局部小地图（城内 / 村里 / 山谷）：街区图 ─────────────────────────
+   结构见 components/map/LocalMap.tsx 与 local/scene.ts。
+   三种画风：古卷（宣纸墨线朱砂）、测绘（现代导航底图）、星图（全息站区）。 */
+
+.local-map {
+  position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;
+  overflow: hidden; user-select: none; touch-action: none;
+}
+.local-map__svg { flex: 1 1 auto; display: block; width: 100%; height: 100%; cursor: grab; }
+.local-map__svg:active { cursor: grabbing; }
+.lm.is-compact .local-map__svg { cursor: inherit; }
+.lm--ancient { background: #e9dbb8; }
+.lm--modern { background: #f2efe9; }
+.lm--scifi { background: #040b16; }
+
+/* 底色与质感 */
+.lm--ancient .lm-bg { fill: #ecdfbf; }
+.lm--modern .lm-bg { fill: #f2efe9; }
+.lm--scifi .lm-bg { fill: #040b16; }
+.lm-grain { opacity: .28; mix-blend-mode: multiply; pointer-events: none; }
+.lm-hex-line { fill: none; stroke: rgba(127, 212, 220, .07); stroke-width: .8; }
+.lm-hex { pointer-events: none; }
+.lm-scan-line { stroke: rgba(150, 240, 255, .05); stroke-width: 1; }
+.lm-vignette { pointer-events: none; }
+.lm--ancient .lm-vignette-in { stop-color: #6b4a2b; stop-opacity: 0; }
+.lm--ancient .lm-vignette-out { stop-color: #6b4a2b; stop-opacity: .34; }
+.lm--modern .lm-vignette-in, .lm--modern .lm-vignette-out { stop-color: #000; stop-opacity: 0; }
+.lm--scifi .lm-vignette-in { stop-color: #000; stop-opacity: 0; }
+.lm--scifi .lm-vignette-out { stop-color: #000; stop-opacity: .6; }
+
+/* 田地 */
+.lm--ancient .lm-field { fill: #dcd09a; stroke: rgba(94, 72, 40, .35); stroke-width: .7; }
+.lm--ancient .lm-field.is-alt { fill: #cfd09a; }
+.lm--ancient .lm-furrow-line { stroke: rgba(110, 92, 48, .28); stroke-width: .8; }
+.lm--modern .lm-field { fill: #e6eed6; }
+.lm--modern .lm-field.is-alt { fill: #edf1df; }
+.lm--modern .lm-furrow-line { stroke: rgba(140, 170, 110, .18); stroke-width: .8; }
+.lm--scifi .lm-field { fill: rgba(22, 48, 96, .55); stroke: rgba(127, 212, 220, .35); stroke-width: .6; }
+.lm--scifi .lm-field.is-alt { fill: rgba(30, 40, 90, .6); }
+.lm--scifi .lm-furrow-line { stroke: rgba(127, 212, 220, .22); stroke-width: .6; }
+
+/* 水 */
+.lm-water-bank, .lm-water, .lm-water-flow { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.lm--ancient .lm-water-bank { stroke: #6f8b86; opacity: .55; }
+.lm--ancient .lm-water { stroke: #a9c2bb; }
+.lm--ancient .lm-water-flow { stroke: rgba(240, 246, 236, .75); stroke-dasharray: 10 14; }
+.lm--modern .lm-water-bank { stroke: #9fd0f5; }
+.lm--modern .lm-water { stroke: #aadaff; }
+.lm--modern .lm-water-flow { stroke: rgba(255, 255, 255, .35); stroke-dasharray: 2 18; }
+.lm--scifi .lm-water-bank { stroke: rgba(138, 125, 255, .35); }
+.lm--scifi .lm-water { stroke: rgba(90, 70, 220, .38); }
+.lm--scifi .lm-water-flow { stroke: #b9a8ff; stroke-dasharray: 4 12; animation: lm-flow 2.4s linear infinite; }
+.lm--ancient .lm-water-flow, .lm--modern .lm-water-flow { animation: lm-flow 6s linear infinite; }
+@keyframes lm-flow { to { stroke-dashoffset: -48; } }
+
+/* 山 */
+.lm--ancient .lm-peak { fill: #d8c79c; stroke: #3a2817; stroke-width: 1.1; stroke-linejoin: round; }
+.lm--ancient .lm-peak-ridge { fill: none; stroke: rgba(58, 40, 23, .55); stroke-width: .8; }
+.lm--modern .lm-peak { fill: #dfe6d3; stroke: #b8c4a6; stroke-width: .9; }
+.lm--modern .lm-peak-ridge { fill: none; stroke: #c3ccb3; stroke-width: .7; }
+.lm--scifi .lm-peak { fill: none; stroke: rgba(127, 212, 220, .4); stroke-width: .8; }
+.lm--scifi .lm-peak-ridge { fill: none; stroke: rgba(127, 212, 220, .25); stroke-width: .6; }
+
+/* 街巷（装饰） */
+.lm-street-casing, .lm-street { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.lm--ancient .lm-street-casing { stroke: rgba(107, 74, 43, .32); stroke-width: 7; }
+.lm--ancient .lm-street { stroke: #f2e6c8; stroke-width: 5; }
+.lm--ancient .lm-street-casing.is-lane { stroke-width: 4.5; }
+.lm--ancient .lm-street.is-lane { stroke-width: 2.8; }
+.lm--modern .lm-street-casing { stroke: #e0dcd3; stroke-width: 7; }
+.lm--modern .lm-street { stroke: #ffffff; stroke-width: 5; }
+.lm--modern .lm-street-casing.is-lane { stroke-width: 4.5; }
+.lm--modern .lm-street.is-lane { stroke-width: 3; }
+.lm--scifi .lm-street-casing { stroke: rgba(127, 212, 220, .06); stroke-width: 7; }
+.lm--scifi .lm-street { stroke: rgba(127, 212, 220, .28); stroke-width: .9; }
+
+/* 路（数据里的路线 + 出城道路） */
+.lm-road-casing, .lm-road { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.lm--ancient .lm-road-casing.is-main { stroke: #5a3d22; stroke-width: 12; }
+.lm--ancient .lm-road.is-main { stroke: #f7ecd2; stroke-width: 8.6; }
+.lm--ancient .lm-road-casing.is-street { stroke: #6b4a2b; stroke-width: 8.6; }
+.lm--ancient .lm-road.is-street { stroke: #f5e9cc; stroke-width: 5.8; }
+.lm--ancient .lm-road-casing.is-lane { stroke: rgba(107, 74, 43, .7); stroke-width: 6; }
+.lm--ancient .lm-road.is-lane { stroke: #f2e4c4; stroke-width: 3.6; }
+.lm--ancient .lm-road-casing.is-trail { stroke: transparent; stroke-width: 6; }
+.lm--ancient .lm-road.is-trail { stroke: #5a3d22; stroke-width: 1.6; stroke-dasharray: 5 4; }
+.lm--ancient .lm-road-casing.is-water { stroke: transparent; }
+.lm--ancient .lm-road.is-water { stroke: #3f6b72; stroke-width: 1.8; stroke-dasharray: 2 5; }
+.lm--ancient .lm-road-casing.is-secret { stroke: transparent; }
+.lm--ancient .lm-road.is-secret { stroke: #9b2f1d; stroke-width: 1.6; stroke-dasharray: 1 4; }
+.lm--ancient .lm-road-casing.is-rail { stroke: #3a2817; stroke-width: 5; }
+.lm--ancient .lm-road.is-rail { stroke: #f2e4c4; stroke-width: 2.6; stroke-dasharray: 6 4; }
+
+.lm--modern .lm-road-casing.is-main { stroke: #e9bc4f; stroke-width: 12; }
+.lm--modern .lm-road.is-main { stroke: #fde293; stroke-width: 9; }
+.lm--modern .lm-road-casing.is-street { stroke: #d6d2c9; stroke-width: 9.5; }
+.lm--modern .lm-road.is-street { stroke: #ffffff; stroke-width: 7; }
+.lm--modern .lm-road-casing.is-lane { stroke: #dcd8cf; stroke-width: 6.5; }
+.lm--modern .lm-road.is-lane { stroke: #ffffff; stroke-width: 4.5; }
+.lm--modern .lm-road-casing.is-trail { stroke: transparent; }
+.lm--modern .lm-road.is-trail { stroke: #9aa3ab; stroke-width: 1.8; stroke-dasharray: 4 4; }
+.lm--modern .lm-road-casing.is-water { stroke: transparent; }
+.lm--modern .lm-road.is-water { stroke: #4a90d9; stroke-width: 2; stroke-dasharray: 5 5; }
+.lm--modern .lm-road-casing.is-secret { stroke: transparent; }
+.lm--modern .lm-road.is-secret { stroke: #d64a3e; stroke-width: 1.8; stroke-dasharray: 1.5 4; }
+.lm--modern .lm-road-casing.is-rail { stroke: #8a9099; stroke-width: 5; }
+.lm--modern .lm-road.is-rail { stroke: #ffffff; stroke-width: 2.4; stroke-dasharray: 7 6; }
+
+.lm--scifi .lm-road-casing { stroke: rgba(127, 212, 220, .1); stroke-width: 12; }
+.lm--scifi .lm-road { stroke: #7fd4dc; stroke-width: 1.8; filter: url(#lm-glow); }
+.lm--scifi .lm-road.is-main { stroke-width: 2.6; }
+.lm--scifi .lm-road-casing.is-trail, .lm--scifi .lm-road-casing.is-lane { stroke-width: 7; stroke: rgba(127, 212, 220, .06); }
+.lm--scifi .lm-road.is-trail, .lm--scifi .lm-road.is-lane { stroke: rgba(127, 212, 220, .65); stroke-width: 1.2; stroke-dasharray: 5 5; filter: none; }
+.lm--scifi .lm-road.is-water { stroke: #b9a8ff; stroke-dasharray: 4 6; }
+.lm--scifi .lm-road.is-secret { stroke: #e4b660; stroke-dasharray: 2 5; }
+.lm-road.is-implicit { opacity: .8; }
+.lm-road.is-exit { stroke-opacity: .95; }
+
+.lm-road-walked { fill: none; stroke-linecap: round; stroke-width: 16; }
+.lm--ancient .lm-road-walked { stroke: rgba(178, 65, 44, .16); }
+.lm--modern .lm-road-walked { stroke: rgba(26, 115, 232, .12); }
+.lm--scifi .lm-road-walked { stroke: rgba(228, 182, 96, .14); }
+.lm-road-planned { fill: none; stroke-linecap: round; stroke-width: 4; stroke-dasharray: 2 8; animation: lm-march 1.1s linear infinite; }
+.lm--ancient .lm-road-planned { stroke: #b2412c; }
+.lm--modern .lm-road-planned { stroke: #1a73e8; stroke-width: 5; stroke-dasharray: 1 9; }
+.lm--scifi .lm-road-planned { stroke: #e4b660; }
+@keyframes lm-march { to { stroke-dashoffset: -20; } }
+
+/* 桥 */
+.lm--ancient .lm-bridge { fill: #e7d6ae; stroke: #3a2817; stroke-width: 1.1; }
+.lm--ancient .lm-bridge-rail { stroke: #3a2817; stroke-width: 1.2; }
+.lm--modern .lm-bridge { fill: #ffffff; stroke: #c9c4b9; stroke-width: 1; }
+.lm--modern .lm-bridge-rail { stroke: #c9c4b9; stroke-width: 1; }
+.lm--scifi .lm-bridge { fill: rgba(4, 14, 28, .9); stroke: #7fd4dc; stroke-width: .9; }
+.lm--scifi .lm-bridge-rail { stroke: #7fd4dc; stroke-width: .8; }
+
+/* 城墙 / 环路 / 护盾 / 院墙 */
+.lm-wall-body, .lm-wall-inner, .lm-wall-crenel, .lm-wall-moat { fill: none; }
+.lm--ancient .lm-wall-moat { stroke: #8fb0ab; stroke-width: 5; opacity: .75; }
+.lm--ancient .lm-wall.is-wall .lm-wall-body { stroke: #3a2817; stroke-width: 10; }
+.lm--ancient .lm-wall.is-wall .lm-wall-inner { stroke: #cbb486; stroke-width: 6.4; }
+.lm--ancient .lm-wall-crenel { stroke: #3a2817; stroke-width: 2.4; stroke-dasharray: 3 3; }
+.lm--ancient .lm-tower { fill: #cbb486; stroke: #3a2817; stroke-width: 1.4; }
+.lm--ancient .lm-gate-body { fill: #f2e4c4; stroke: #3a2817; stroke-width: 1.4; }
+.lm--ancient .lm-gate-roof { fill: #9b2f1d; stroke: #3a2817; stroke-width: 1; stroke-linejoin: round; }
+.lm--ancient .lm-wall.is-enclosure .lm-wall-body { stroke: #8a3b26; stroke-width: 5; }
+.lm--ancient .lm-wall.is-enclosure .lm-wall-inner { stroke: #e0c9a0; stroke-width: 2; }
+.lm--ancient .lm-wall.is-enclosure .lm-tower { fill: #9b2f1d; }
+
+.lm--modern .lm-wall.is-ring .lm-wall-body { stroke: #e9bc4f; stroke-width: 13; }
+.lm--modern .lm-wall.is-ring .lm-wall-inner { stroke: #fde293; stroke-width: 9.5; }
+.lm--modern .lm-gate-body { fill: #ffffff; stroke: #e9bc4f; stroke-width: 1.4; }
+.lm--modern .lm-wall.is-enclosure .lm-wall-body { stroke: #c7c1b4; stroke-width: 3; stroke-dasharray: 6 3; }
+.lm--modern .lm-wall.is-enclosure .lm-wall-inner { stroke: transparent; }
+.lm--modern .lm-tower { fill: #d6d0c4; }
+
+.lm--scifi .lm-wall.is-shield .lm-wall-body { stroke: rgba(127, 212, 220, .18); stroke-width: 14; }
+.lm--scifi .lm-wall.is-shield .lm-wall-inner { stroke: #7fd4dc; stroke-width: 1.4; stroke-dasharray: 10 4 2 4; filter: url(#lm-glow); animation: lm-march 3s linear infinite; }
+.lm--scifi .lm-wall.is-enclosure .lm-wall-body { stroke: rgba(199, 155, 255, .5); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.lm--scifi .lm-tower { fill: #040b16; stroke: #7fd4dc; stroke-width: 1.2; }
+.lm--scifi .lm-gate-body { fill: rgba(4, 14, 28, .9); stroke: #f4dc9c; stroke-width: 1.2; }
+
+/* 屋舍 */
+.lm--ancient .lm-building-shadows rect { fill: rgba(58, 40, 23, .28); }
+.lm--ancient .lm-building { fill: #e6d3a7; stroke: #4e3520; stroke-width: .8; }
+.lm--ancient .lm-building.is-dark { fill: #b9a682; }
+.lm--ancient .lm-building.is-accent { fill: #b15a40; }
+.lm--modern .lm-building-shadows rect { fill: rgba(150, 140, 125, .35); }
+.lm--modern .lm-building { fill: #e4dfd6; stroke: #d0c9bc; stroke-width: .8; }
+.lm--modern .lm-building.is-dark { fill: #dcd6cb; }
+.lm--modern .lm-building.is-accent { fill: #efe2cf; }
+.lm--scifi .lm-building-shadows rect { fill: none; }
+.lm--scifi .lm-building { fill: rgba(127, 212, 220, .06); stroke: rgba(127, 212, 220, .42); stroke-width: .7; }
+.lm--scifi .lm-building.is-dark { fill: rgba(127, 212, 220, .12); }
+.lm--scifi .lm-building.is-accent { fill: rgba(228, 182, 96, .14); stroke: rgba(228, 182, 96, .6); }
+
+/* 树 */
+.lm--ancient .lm-tree-shadows circle { fill: rgba(58, 40, 23, .22); }
+.lm--ancient .lm-tree { fill: #9fac7d; stroke: #3f3a22; stroke-width: .8; }
+.lm--ancient .lm-tree.is-alt { fill: #8d9d6f; }
+.lm--ancient .lm-tree-stroke { fill: none; stroke: rgba(40, 36, 20, .5); stroke-width: .7; stroke-linecap: round; }
+.lm--modern .lm-tree-shadows circle { fill: rgba(110, 150, 100, .18); }
+.lm--modern .lm-tree { fill: #b9ddb2; }
+.lm--modern .lm-tree.is-alt { fill: #a8d4a1; }
+
+/* 街区色块与中心广场 */
+.lm-districts circle { pointer-events: none; }
+.lm--ancient .lm-plaza-ground { fill: #efe2c2; stroke: #5a3d22; stroke-width: 1.4; }
+.lm--ancient .lm-plaza-ring { fill: none; stroke: rgba(90, 61, 34, .45); stroke-width: .9; stroke-dasharray: 2 3; }
+.lm--modern .lm-plaza-ground { fill: #ffffff; stroke: #dcd8cf; stroke-width: 1.4; }
+.lm--modern .lm-plaza-ring { fill: none; stroke: #ece8e0; stroke-width: 1; }
+.lm--scifi .lm-plaza-ground { fill: rgba(4, 14, 28, .92); stroke: rgba(127, 212, 220, .55); stroke-width: 1.2; }
+.lm--scifi .lm-plaza-ring { fill: none; stroke: rgba(127, 212, 220, .3); stroke-width: .8; stroke-dasharray: 3 4; animation: lm-march 4s linear infinite; }
+.lm-plaza.is-wild .lm-plaza-ground { opacity: .55; }
+
+/* 路程标签 */
+.lm--ancient .lm-tag rect { fill: #f8efd9; stroke: rgba(90, 61, 34, .55); stroke-width: .9; }
+.lm--ancient .lm-tag text { fill: #5a3d22; font: 600 10px var(--pl-font-serif); }
+.lm--modern .lm-tag rect { fill: #ffffff; stroke: #dadce0; stroke-width: .9; }
+.lm--modern .lm-tag text { fill: #5f6368; font: 600 10px var(--pl-font-ui); }
+.lm--scifi .lm-tag rect { fill: rgba(4, 14, 28, .9); stroke: rgba(127, 212, 220, .45); stroke-width: .8; }
+.lm--scifi .lm-tag text { fill: #c4e8ea; font: 600 10px var(--pl-font-ui); }
+
+/* 出城道路标签 */
+.lm-exit { cursor: pointer; }
+.lm--ancient .lm-exit-box { fill: #3a2817; stroke: #f2e4c4; stroke-width: 1; }
+.lm--ancient .lm-exit-arrow { fill: #e8c36a; }
+.lm--ancient .lm-exit-text { fill: #f7ecd2; font: 700 11.5px var(--pl-font-serif); letter-spacing: .08em; }
+.lm--modern .lm-exit-box { fill: #ffffff; stroke: #dadce0; stroke-width: 1; filter: drop-shadow(0 1px 1.5px rgba(60, 64, 67, .25)); }
+.lm--modern .lm-exit-arrow { fill: #1a73e8; }
+.lm--modern .lm-exit-text { fill: #3c4043; font: 600 11.5px var(--pl-font-ui); }
+.lm--scifi .lm-exit-box { fill: rgba(4, 14, 28, .92); stroke: #f4dc9c; stroke-width: .9; }
+.lm--scifi .lm-exit-arrow { fill: #f4dc9c; }
+.lm--scifi .lm-exit-text { fill: #f3ffb0; font: 600 11.5px var(--pl-font-ui); letter-spacing: .05em; }
+.lm-exit:hover .lm-exit-box, .lm-exit.is-selected .lm-exit-box { stroke-width: 2; }
+.lm--ancient .lm-exit.is-selected .lm-exit-box { fill: #9b2f1d; }
+
+/* 地点 */
+.lm-node { cursor: pointer; }
+.lm-node-hit { fill: transparent; }
+.lm-node-glyph { transition: transform .18s var(--pk-spring, ease-out); }
+.lm-node:hover .lm-node-glyph { transform: scale(1.08) translateY(-1px); }
+.lm-node.is-known .lm-node-glyph { opacity: .62; filter: saturate(.55); }
+.lm--ancient .lm-node-base { fill: rgba(58, 40, 23, .18); }
+.lm--modern .lm-node-base { fill: transparent; }
+.lm--scifi .lm-node-base { fill: rgba(127, 212, 220, .1); stroke: rgba(127, 212, 220, .35); stroke-width: .6; }
+.lm-badge circle { stroke-width: 1.4; }
+.lm-badge text { font: 700 9px var(--pl-font-ui); }
+.lm-badge.is-quest circle { fill: #e8a317; stroke: #fff7e0; }
+.lm-badge.is-quest text { fill: #2a1a00; }
+.lm-badge.is-people circle { fill: #33475b; stroke: #ffffff; }
+.lm-badge.is-people text { fill: #ffffff; }
+.lm--scifi .lm-badge.is-people circle { fill: #0f2538; stroke: #7fd4dc; }
+
+/* 主角标记 */
+.lm-me__pulse { transform-box: fill-box; transform-origin: center; animation: lm-pulse 2.2s ease-out infinite; }
+@keyframes lm-pulse { 0% { transform: scale(.55); opacity: .9; } 100% { transform: scale(1.45); opacity: 0; } }
+.lm--ancient .lm-me__pulse { fill: none; stroke: #b2412c; stroke-width: 2; }
+.lm--ancient .lm-me__pin { fill: #b2412c; stroke: #fff4dc; stroke-width: 1.6; }
+.lm--ancient .lm-me__glyph { fill: #fff4dc; font: 700 11px var(--pl-font-serif); }
+.lm--ancient .lm-me__arrow { fill: #b2412c; stroke: #fff4dc; stroke-width: 1; }
+.lm--modern .lm-me__pulse { fill: rgba(26, 115, 232, .22); }
+.lm--modern .lm-me__cone { fill: url(#lm-cone); }
+.lm--modern .lm-me__ring { fill: #ffffff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .3)); }
+.lm--modern .lm-me__dot { fill: #1a73e8; }
+.lm--scifi .lm-me__pulse { fill: none; stroke: #e4b660; stroke-width: 1.4; }
+.lm--scifi .lm-me__reticle { fill: none; stroke: #e4b660; stroke-width: 1.2; stroke-dasharray: 8 6; }
+.lm--scifi .lm-me__spin { animation: lm-spin 6s linear infinite; transform-origin: 0 0; }
+.lm--scifi .lm-me__core { fill: #e4b660; filter: url(#lm-glow); }
+.lm--scifi .lm-me__arrow { fill: #e4b660; }
+@keyframes lm-spin { to { transform: rotate(360deg); } }
+
+/* 名字 */
+.lm--ancient .lm-label-box { fill: #faf1db; stroke: #3a2817; stroke-width: .9; }
+.lm--ancient .lm-label-name { fill: #2a1c0f; font: 700 14px var(--pl-font-serif); letter-spacing: .08em; }
+.lm--ancient .lm-label-meta { fill: #7a5c3c; font: 500 10.5px var(--pl-font-serif); }
+.lm--ancient .lm-label.is-parent .lm-label-box { fill: #9b2f1d; stroke: #3a2817; stroke-width: 1.2; }
+.lm--ancient .lm-label.is-parent .lm-label-name { fill: #fbefd2; font-size: 15.7px; letter-spacing: .2em; }
+.lm--ancient .lm-label.is-current .lm-label-box { stroke: #b2412c; stroke-width: 1.8; }
+.lm--modern .lm-label-name { fill: #3c4043; font: 600 13.5px var(--pl-font-ui); paint-order: stroke; stroke: #ffffff; stroke-width: 3.6px; stroke-linejoin: round; }
+.lm--modern .lm-label-meta { fill: #70757a; font: 500 10.5px var(--pl-font-ui); paint-order: stroke; stroke: #ffffff; stroke-width: 3px; stroke-linejoin: round; }
+.lm--modern .lm-label.is-parent .lm-label-name { fill: #202124; font-size: 15.5px; font-weight: 700; }
+.lm--modern .lm-label.is-current .lm-label-name { fill: #1a73e8; }
+.lm--scifi .lm-label-box { fill: rgba(4, 14, 28, .86); stroke: rgba(127, 212, 220, .4); stroke-width: .8; }
+.lm--scifi .lm-label-ticks { fill: none; stroke: #7fd4dc; stroke-width: 1.4; }
+.lm--scifi .lm-label-name { fill: #dff7ff; font: 600 13.5px var(--pl-font-ui); letter-spacing: .06em; }
+.lm--scifi .lm-label-meta { fill: #7eb6cc; font: 500 10px var(--pl-font-ui); }
+.lm--scifi .lm-label.is-parent .lm-label-box { stroke: #7fd4dc; }
+.lm--scifi .lm-label.is-current .lm-label-name { fill: #ffb3f0; }
+.lm-label.is-known .lm-label-name { opacity: .72; }
+/* 右栏小卡：字号由 scene 放大，这里只调粗细 */
+.lm.is-compact .lm-label-name { font-size: 26px; }
+.lm.is-compact .lm-label.is-parent .lm-label-name { font-size: 29px; }
+.lm--modern.is-compact .lm-label-name { stroke-width: 6px; }
+
+/* 框、印章、罗盘、比例尺 */
+.lm-frame { fill: none; stroke: #3a2817; stroke-width: 1.8; }
+.lm-frame.is-inner { stroke-width: .7; }
+.lm-seal rect { fill: #a8321f; stroke: #6f1d10; stroke-width: 1; opacity: .9; }
+.lm-seal text { fill: #fbefd2; font: 700 14px var(--pl-font-serif); }
+.lm-hud-corners { fill: none; stroke: rgba(127, 212, 220, .6); stroke-width: 1.6; }
+.lm-hud-text { fill: rgba(163, 212, 222, .7); font: 600 11px var(--pl-font-ui); letter-spacing: .14em; }
+.lm-compass--ancient .lm-compass-ring { fill: rgba(250, 241, 219, .7); stroke: #3a2817; stroke-width: 1; }
+.lm-compass--ancient .lm-compass-ring.is-inner { fill: none; stroke-dasharray: 2 2; }
+.lm-compass--ancient .lm-compass-star { fill: #f2e4c4; stroke: #3a2817; stroke-width: 1; stroke-linejoin: round; }
+.lm-compass--ancient .lm-compass-minor { fill: #3a2817; opacity: .55; }
+.lm-compass--ancient .lm-compass-north { fill: #9b2f1d; }
+.lm-compass--ancient .lm-compass-label { fill: #9b2f1d; font: 700 13px var(--pl-font-serif); }
+.lm-compass--modern .lm-compass-ring { fill: #ffffff; filter: drop-shadow(0 1px 2px rgba(60, 64, 67, .3)); }
+.lm-compass--modern .lm-compass-north { fill: #ea4335; }
+.lm-compass--modern .lm-compass-south { fill: #9aa0a6; }
+.lm-compass--modern .lm-compass-label { fill: #5f6368; font: 700 10px var(--pl-font-ui); }
+.lm-compass--scifi .lm-compass-ring { fill: rgba(4, 14, 28, .7); stroke: rgba(127, 212, 220, .5); stroke-width: .8; }
+.lm-compass--scifi .lm-compass-ring.is-inner { fill: none; stroke-dasharray: 2 3; }
+.lm-compass--scifi .lm-compass-tick { stroke: rgba(127, 212, 220, .6); stroke-width: .8; }
+.lm-compass--scifi .lm-compass-north { fill: #f4dc9c; }
+.lm-compass--scifi .lm-compass-label { fill: #f4dc9c; font: 700 10px var(--pl-font-ui); }
+.lm-scale-bar { stroke-width: 1; }
+.lm-scale--ancient .lm-scale-bar { fill: #f2e4c4; stroke: #3a2817; }
+.lm-scale--ancient .lm-scale-half { fill: #3a2817; }
+.lm-scale--ancient .lm-scale-text { fill: #3a2817; font: 600 11px var(--pl-font-serif); }
+.lm-scale--modern .lm-scale-bar { fill: #ffffff; stroke: #5f6368; }
+.lm-scale--modern .lm-scale-half { fill: #5f6368; }
+.lm-scale--modern .lm-scale-text { fill: #3c4043; font: 600 11px var(--pl-font-ui); paint-order: stroke; stroke: #ffffff; stroke-width: 3px; }
+.lm-scale--scifi .lm-scale-bar { fill: none; stroke: #7fd4dc; }
+.lm-scale--scifi .lm-scale-half { fill: rgba(127, 212, 220, .5); }
+.lm-scale--scifi .lm-scale-text { fill: #c4e8ea; font: 600 11px var(--pl-font-ui); }
+
+/* 底栏（浮在画布上） */
+.local-map__footer {
+  position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 8px 7px 12px; font-size: 12px; border-radius: 6px; backdrop-filter: blur(6px);
+  border: 1px solid rgba(90, 61, 34, .35); background: rgba(250, 241, 219, .88); color: #3a2817; box-shadow: 0 2px 10px rgba(58, 40, 23, .18);
+}
+.lm--modern .local-map__footer { border-color: #dadce0; background: rgba(255, 255, 255, .92); color: #3c4043; box-shadow: 0 1px 4px rgba(60, 64, 67, .25); border-radius: 10px; }
+.lm--scifi .local-map__footer { border-color: rgba(127, 212, 220, .35); background: rgba(4, 14, 28, .82); color: #9ed9ee; box-shadow: 0 0 18px rgba(127, 212, 220, .12); }
+.local-map__caption { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.local-map__caption strong { font-family: var(--pl-font-serif); letter-spacing: .06em; }
+.lm--modern .local-map__caption strong { font-family: var(--pl-font-ui); }
+.local-map__caption span { opacity: .72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.local-map__back {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 11px; border-radius: 999px; flex: none;
+  border: 1px solid currentColor; background: transparent; color: inherit; font-size: 12px; cursor: pointer; opacity: .88;
+}
+.local-map__back:hover { opacity: 1; background: rgba(127, 127, 127, .1); }
+
+/* 右栏小地图卡里的局部图 */
+.map-card__stage .local-map { pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-me__pulse, .lm--scifi .lm-me__spin, .lm-road-planned, .lm-water-flow, .lm--scifi .lm-wall.is-shield .lm-wall-inner, .lm--scifi .lm-plaza-ring { animation: none; }
+}
+:root[data-effects='off'] .lm-me__pulse, :root[data-effects='off'] .lm-water-flow, :root[data-effects='off'] .lm--scifi .lm-me__spin { animation: none; }
+:root[data-effects='off'] .lm-grain { display: none; }

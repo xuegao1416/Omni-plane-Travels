@@ -114,7 +114,7 @@ function routeStyle(theme: MapTheme, route: MapRoute, authored = false): RouteSt
       default: return { stroke: '#ffffff', width: 2.6, casing: { stroke: danger >= 2 ? '#e0a49c' : '#c5bfb2', width: 4.2 }, cap: 'round' };
     }
   }
-  const color = danger >= 3 ? '#ff6b7a' : route.kind === 'secret' ? '#ff5cdc' : route.kind === 'air' ? '#8aff6b' : route.kind === 'warp' ? '#3ee8ff' : '#7fd8ff';
+  const color = danger >= 3 ? '#ef5b67' : route.kind === 'secret' ? '#e4b660' : route.kind === 'air' ? '#a99bff' : route.kind === 'warp' ? '#7fd4dc' : '#a3d4de';
   return { stroke: color, width: route.kind === 'warp' ? 1.3 : 1.1, dash: route.kind === 'air' ? '2 4' : '7 9', flow: true, opacity: 0.9 };
 }
 
@@ -156,6 +156,7 @@ const TerrainLayers = memo(function TerrainLayers({ id, theme, view, grid, geome
             className={`map2d-asteroid${s > 2.6 ? ' is-large' : ''}`} />
         );
       })}</g>}
+      {space && theme === 'scifi' && <AstroOverlay id={id} width={width} height={height} />}
       {space && view.regions.map(({ region, accent }) => region.terrain === 'void'
         ? <circle key={region.id} cx={region.x} cy={region.y} r={region.radius * 0.8} fill="none" stroke={accent} strokeOpacity={0.35} strokeWidth={0.8} strokeDasharray="3 6" />
         : null)}
@@ -163,6 +164,25 @@ const TerrainLayers = memo(function TerrainLayers({ id, theme, view, grid, geome
     </g>
   );
 });
+
+/** 星图底纹：两层星点，加上以图心为圆心的淡色极坐标网（同心环与放射经线）。 */
+function AstroOverlay({ id, width, height }: { id: string; width: number; height: number }) {
+  const cx = width / 2;
+  const cy = height / 2;
+  const step = Math.hypot(width, height) / 2 / 6;
+  return (
+    <g className="map2d-astro" pointerEvents="none">
+      <rect x={0} y={0} width={width} height={height} fill={`url(#${id}-stars-0)`} />
+      <rect x={0} y={0} width={width} height={height} fill={`url(#${id}-stars-1)`} opacity={0.8} />
+      {Array.from({ length: 6 }, (_, index) => <circle key={index} cx={cx} cy={cy} r={step * (index + 1)} className={`map2d-astro__ring${index % 2 ? ' is-major' : ''}`} />)}
+      {Array.from({ length: 12 }, (_, index) => {
+        const angle = (index / 12) * Math.PI * 2;
+        const reach = step * 6;
+        return <line key={`s${index}`} x1={cx + Math.cos(angle) * step * 0.6} y1={cy + Math.sin(angle) * step * 0.6} x2={cx + Math.cos(angle) * reach} y2={cy + Math.sin(angle) * reach} className={`map2d-astro__spoke${index % 3 ? '' : ' is-major'}`} />;
+      })}
+    </g>
+  );
+}
 
 function labelFont(theme: MapTheme, kind: MapLocation['kind']): number {
   const base = theme === 'scifi' ? 10 : 11;
@@ -237,9 +257,9 @@ function CurrentMarker({ theme, scale }: { theme: MapTheme; scale: number }) {
   return (
     <g transform={`scale(${scale})`} className="map2d-current map2d-current--scifi">
       <circle r={18} className="map2d-pulse" />
-      <circle r={13} fill="none" stroke="#ff5cdc" strokeWidth={1.2} />
-      <g className="map2d-spin"><circle r={17} fill="none" stroke="#ff5cdc" strokeWidth={0.9} strokeDasharray="4 6" /></g>
-      {[0, 90, 180, 270].map(angle => <line key={angle} x1={0} y1={-20} x2={0} y2={-15} stroke="#ff5cdc" strokeWidth={1.4} transform={`rotate(${angle})`} />)}
+      <circle r={13} fill="none" stroke="#e4b660" strokeWidth={1.2} />
+      <g className="map2d-spin"><circle r={17} fill="none" stroke="#e4b660" strokeWidth={0.9} strokeDasharray="4 6" /></g>
+      {[0, 90, 180, 270].map(angle => <line key={angle} x1={0} y1={-20} x2={0} y2={-15} stroke="#e4b660" strokeWidth={1.4} transform={`rotate(${angle})`} />)}
     </g>
   );
 }
@@ -255,22 +275,28 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
   const [zoom, setZoom] = useState(1);
   const viewRef = useRef<ViewState>({ k: 1, tx: 0, ty: 0 });
   const fitRef = useRef(1);
-  const [grid, setGrid] = useState<TerrainGrid | null>(null);
+  const terrainKey = useMemo(
+    () => `${config.seed}|${config.title ?? ''}|${config.width}x${config.height}|${compact ? 1 : 0}|${JSON.stringify(config.regions)}|${config.locations.map(item => `${item.x},${item.y},${item.kind}`).join(';')}|${config.landform}|${(config.features ?? []).map(f => `${f.kind}:${f.points.length}:${f.points[0]?.[0] ?? 0}`).join(';')}`,
+    [config, compact],
+  );
+  const [gridState, setGridState] = useState<{ key: string; grid: TerrainGrid } | null>(null);
+  const grid = gridState && gridState.key === terrainKey ? gridState.grid : null;
   const [hover, setHover] = useState<string | null>(null);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
 
-  // 地形网格放到首帧之后再算，打开面板不卡顿。
+  // 地形网格放到首帧之后再算，打开面板不卡顿；把 grid 与 terrainKey 绑定，避免切换界域/地图时旧 grid 污染底图缓存。
   useEffect(() => {
     let alive = true;
     const [cols, rows] = compact ? GRID_COMPACT : GRID_FULL;
-    const handle = window.setTimeout(() => { if (alive) setGrid(sampleTerrainGrid(config, cols, rows)); }, 16);
+    const handle = window.setTimeout(() => { if (alive) setGridState({ key: terrainKey, grid: sampleTerrainGrid(config, cols, rows) }); }, 16);
     return () => { alive = false; window.clearTimeout(handle); };
-  }, [config, compact]);
+  }, [terrainKey, config, compact]);
 
-  const visible = useMemo(() => view.locations.filter(item => item.status !== 'unknown'), [view.locations]);
-  const byId = useMemo(() => new Map(view.locations.map(item => [item.location.id, item] as const)), [view.locations]);
-  const knownRoutes = useMemo(() => view.routes.filter(item => item.known && byId.get(item.route.from)?.status !== 'unknown' && byId.get(item.route.to)?.status !== 'unknown'), [view.routes, byId]);
+  const visible = useMemo(() => view.locations.filter(item => item.status !== 'unknown' && !item.location.parentId), [view.locations]);
+  const allById = useMemo(() => new Map(view.locations.map(item => [item.location.id, item] as const)), [view.locations]);
+  const byId = useMemo(() => new Map(visible.map(item => [item.location.id, item] as const)), [visible]);
+  const knownRoutes = useMemo(() => view.routes.filter(item => item.known && byId.has(item.route.from) && byId.has(item.route.to)), [view.routes, byId]);
   const routeSegments = useMemo(() => knownRoutes.flatMap(({ route }) => {
     const a = byId.get(route.from)!.location;
     const b = byId.get(route.to)!.location;
@@ -281,9 +307,9 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
   const geometry = useMemo(() => grid ? buildMapGeometry(config, grid, theme, view.locations.map(item => item.location), view.mode === 'atlas' ? routeSegments : routeSegments) : null, [grid, config, theme, view.locations, view.mode, routeSegments]);
   const raster = useMemo(() => grid ? paintTerrain({
     config, grid, theme, regionColors: view.regions.map(item => item.accent),
-    key: `${config.seed}|${theme}|${grid.cols}|${JSON.stringify(config.regions)}|${config.locations.map(item => `${item.x},${item.y},${item.kind}`).join(';')}|${config.landform}|${config.features?.length ?? 0}`,
+    key: `${terrainKey}|${theme}|${grid.cols}`,
     flat: paintsFlat(config, theme),
-  }) : '', [grid, config, theme, view.regions]);
+  }) : '', [grid, config, theme, view.regions, terrainKey]);
 
   const apply = useCallback(() => {
     const { k, tx, ty } = viewRef.current;
@@ -487,17 +513,27 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
   const k = fit * zoom;
   const markerScale = Math.min(3.2, Math.max(0.55, Math.pow(1.1 / k, 0.72))) * (compact ? 0.85 : 1) * (theme === 'ancient' ? 1.22 : 1.08);
   const labelScale = Math.min(3.4, Math.max(0.5, Math.pow(1.1 / k, 0.88)));
-  const forced = useMemo(() => new Set([selectedId, hover, ...(plan ?? [])].filter(Boolean) as string[]), [selectedId, hover, plan]);
+  const macroPlan = useMemo(() => {
+    if (!plan?.length) return undefined;
+    const out: string[] = [];
+    for (const id of plan) {
+      const resolved = allById.get(id)?.location.parentId ?? id;
+      if (out[out.length - 1] !== resolved) out.push(resolved);
+    }
+    return out;
+  }, [plan, allById]);
+  const macroSelectedId = selectedId ? (allById.get(selectedId)?.location.parentId ?? selectedId) : null;
+  const forced = useMemo(() => new Set([macroSelectedId, hover, ...(macroPlan ?? [])].filter(Boolean) as string[]), [macroSelectedId, hover, macroPlan]);
   const regionAccents = useMemo(() => new Map(view.regions.map(item => [item.region.id, item.accent] as const)), [view.regions]);
   const labels = useMemo(() => placeLabels(visible, theme, markerScale, labelScale, forced, compact), [visible, theme, markerScale, labelScale, forced, compact]);
   const planPairs = useMemo(() => {
     const pairs = new Set<string>();
-    for (let index = 1; index < (plan?.length ?? 0); index++) pairs.add([plan![index - 1], plan![index]].sort().join('|'));
+    for (let index = 1; index < (macroPlan?.length ?? 0); index++) pairs.add([macroPlan![index - 1], macroPlan![index]].sort().join('|'));
     return pairs;
-  }, [plan]);
+  }, [macroPlan]);
   const fog = view.mode === 'play' && config.fog !== false && !edit;
   const authoredRoads = useMemo(() => hasFeatures(config, 'road') || hasFeatures(config, 'rail'), [config]);
-  const current = view.current?.location;
+  const current = (view.macroCurrent ?? view.current)?.location;
 
   const routeLayer: ReactNode = knownRoutes.map(({ route, walked }) => {
     const a = byId.get(route.from)!.location;
@@ -522,7 +558,7 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
               ? <path d="M-3.4,-3.4 L3.4,3.4 M3.4,-3.4 L-3.4,3.4" stroke={VERMILION} strokeWidth={1.4} strokeLinecap="round" />
               : theme === 'modern'
                 ? <><path d="M0,-4.6 L4.6,3.4 H-4.6 Z" fill="#e0483d" stroke="#ffffff" strokeWidth={0.9} /><path d="M0,-1.6 V0.9" stroke="#fff" strokeWidth={1} /></>
-                : <path d="M0,-4 L4,0 L0,4 L-4,0 Z" fill="none" stroke="#ff6b7a" strokeWidth={1.1} />}
+                : <path d="M0,-4 L4,0 L0,4 L-4,0 Z" fill="none" stroke="#ef5b67" strokeWidth={1.1} />}
           </g>
         )}
         {selected && <path d={d} fill="none" className="map2d-route-selected" strokeWidth={width + 4} />}
@@ -532,7 +568,7 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
 
   const markerLayer: ReactNode = visible.map(item => {
     const { location } = item;
-    const isSelected = selectedId === location.id;
+    const isSelected = macroSelectedId === location.id;
     const isHover = hover === location.id;
     const scale = markerScale * (isHover ? 1.12 : 1) * (location.kind === 'capital' ? 1.08 : 1);
     return (
@@ -554,6 +590,12 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
         {item.people.length > 0 && !compact && (
           <g transform={`translate(${-11 * markerScale},${-14 * markerScale}) scale(${markerScale})`} className="map2d-people">
             <circle r={4.4} /><text y={2.2} textAnchor="middle">{Math.min(9, item.people.length)}</text>
+          </g>
+        )}
+        {item.childCount > 0 && !compact && (
+          <g transform={`translate(${12 * markerScale},${9 * markerScale}) scale(${markerScale})`} className="map2d-subcount" pointerEvents="none">
+            <rect x={-7.5} y={-5} width={15} height={10} rx={5} />
+            <text y={2.4} textAnchor="middle">{Math.min(9, item.childCount)}</text>
           </g>
         )}
       </g>
@@ -629,12 +671,20 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
             </g>
           )}
           <g className="map2d-labels" pointerEvents="none">
-            {labels.map(label => (
-              <text key={label.id} x={label.x} y={label.y} textAnchor={label.anchor} fontSize={label.size}
-                className={`map2d-label map2d-label--${byId.get(label.id)?.location.kind}${label.emphasis ? ' is-emphasis' : ''}${view.current?.location.id === label.id ? ' is-current' : ''}`}>
-                {label.text}
-              </text>
-            ))}
+            {labels.map(label => {
+              const interactive = !compact && Boolean(onSelect);
+              return (
+                <text key={label.id} x={label.x} y={label.y} textAnchor={label.anchor} fontSize={label.size}
+                  pointerEvents={interactive ? 'auto' : undefined}
+                  style={interactive ? { cursor: 'pointer' } : undefined}
+                  onPointerDown={interactive ? event => { event.stopPropagation(); beginGesture(event, 'location', label.id); } : undefined}
+                  onPointerEnter={interactive ? () => setHover(label.id) : undefined}
+                  onPointerLeave={interactive ? () => setHover(previous => previous === label.id ? null : previous) : undefined}
+                  className={`map2d-label map2d-label--${byId.get(label.id)?.location.kind}${label.emphasis ? ' is-emphasis' : ''}${(view.macroCurrent ?? view.current)?.location.id === label.id ? ' is-current' : ''}`}>
+                  {label.text}
+                </text>
+              );
+            })}
           </g>
           {!compact && theme !== 'modern' && <rect x={0} y={0} width={config.width} height={config.height} fill={`url(#${id}-vignette)`} pointerEvents="none" />}
           {theme === 'scifi' && !compact && <rect x={0} y={0} width={config.width} height={config.height} fill={`url(#${id}-scan)`} pointerEvents="none" />}
@@ -643,7 +693,7 @@ const Map2D = forwardRef<Map2DHandle, Map2DProps>(function Map2D({ view, theme: 
             <>
               <g transform={`translate(${config.width - 62},${config.height - 70}) scale(${scaleFor(0.9)})`} pointerEvents="none"><Compass theme={theme} /></g>
               <g transform={`translate(${theme === 'ancient' ? 30 : 22},${config.height - 26}) scale(${scaleFor(1)})`} pointerEvents="none"><ScaleBar theme={theme} config={config} /></g>
-              <g transform={theme === 'ancient' ? `translate(${config.width / 2},42) scale(${scaleFor(0.9)})` : `translate(24,34) scale(${scaleFor(1)})`} pointerEvents="none">
+              <g transform={theme === 'ancient' ? `translate(${config.width / 2},42) scale(${scaleFor(0.9)})` : `translate(24,72) scale(${scaleFor(1)})`} pointerEvents="none">
                 <Cartouche theme={theme} title={view.title} subtitle={theme === 'ancient' ? undefined : theme === 'modern' ? `${view.stats.total} 处地点 · 比例尺见左下` : `SECTOR MAP · ${String(view.stats.known).padStart(2, '0')}/${String(view.stats.total).padStart(2, '0')} NODES`} />
               </g>
             </>

@@ -8,10 +8,12 @@
 import { getGlobal, putGlobal } from '../storage/db';
 import type { PublicWorkshopType } from '../workshopCatalog';
 import type { WorkshopDependency } from './protocol';
-import { emitWindowEvent } from './runtimeAssets';
+export function emitWindowEvent(name: string): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event(name));
+}
 
-/** world: 自定义世界；module: 玩法模块；event: 事件包记录；npc: NPC 模板；asset: 冒险包/主题原件。 */
-export type InstallTargetKind = 'world' | 'module' | 'event' | 'npc' | 'asset';
+/** world: 自定义世界；module: 玩法模块；event: 事件包记录；npc: NPC 模板。 */
+export type InstallTargetKind = 'world' | 'module' | 'event' | 'npc';
 
 export interface InstallTarget {
   kind: InstallTargetKind;

@@ -47,6 +47,7 @@ const profileSchema = z.object({
   name: z.string(), gender: z.string(), age: z.string(), background: z.string(), personality: z.string(), appearance: z.string(), career: z.string(), socialClass: z.string(), organization: z.string(), specialIdentity: z.string(),
   perspective: z.enum(['第一人称', '第二人称', '第三人称']), initialSkills: skills, initialItems: items, customNpcs: z.array(npc),
   directorRole: z.object({ definitionId: z.string(), version: z.string(), mode: z.enum(['custom', 'original']), actorId: z.string().optional(), startStageId: z.string() }).optional(),
+  timelineId: z.string().optional(),
   portrait: z.object({ source: z.enum(['default', 'custom']), customDataUrl: z.string().optional(), zoom: number, positionX: number, positionY: number, fileName: z.string().optional() }).optional(),
   moduleInitData: z.record(z.string(), z.json()).optional(), professionId: z.string().nullable().optional(), innateTalentIds: z.array(z.string()).optional(),
   combatRiskMode: z.enum(['easy', 'normal', 'hard', 'inferno']).optional(), creationPointAllocations: numberRecord.optional(), creationDrawCount: number.int().nonnegative().optional(), creationDrawnTalentIds: z.array(z.string()).optional(),

@@ -5,8 +5,8 @@ import WizardShell from './WizardShell';
 import CustomModuleAgentWorkspace from './CustomModuleAgentWorkspace';
 import WorldHallView from './WorldHallView';
 import WorldEditorForm from './WorldEditorForm';
-import Starfield from './orrery/Starfield';
 import DawnScene from '../../ui/dawn/DawnScene';
+import VoidScene from '../../ui/void/VoidScene';
 import { useUITheme } from '../../hooks/useUITheme';
 import { reportDepth } from '../../modules/playTracker';
 import { WORLD_ARTWORK_PRESETS } from '../../data/worldArtwork';
@@ -19,6 +19,7 @@ const WARP_MS = 1700;
 export default function StartScreen() {
   const h = useStartScreen();
   const [customModuleOpen, setCustomModuleOpen] = useState(false);
+  const [hallOverlayActive, setHallOverlayActive] = useState(false);
   const [entryPhase, setEntryPhase] = useState<EntryPhase>(() => {
     const returnedFromHall = typeof window !== 'undefined' && sessionStorage.getItem(RETURN_TARGET_KEY) === 'hall';
     // 设置/事件等页面会先在返回前挂载一个底层 StartScreen；此时不能消费标记，
@@ -86,12 +87,13 @@ export default function StartScreen() {
 
   const onEntry = h.view === 'main';
   const uiTheme = useUITheme();
+  const backgroundPaused = hallOverlayActive || customModuleOpen || h.worldEditorOpen;
 
   return (
     <>
       {onEntry && (
-        <div className={`pl-entry-root is-${entryPhase}`}>
-          {uiTheme === 'dawn' ? <DawnScene phase={entryPhase} /> : <Starfield warp={entryPhase === 'warp' ? 1 : 0} spin={entryPhase === 'hall' ? 0.5 : 0.9} />}
+        <div className={`pl-entry-root is-${entryPhase}${uiTheme === 'dawn' ? '' : ' is-void'}`}>
+          {uiTheme === 'dawn' ? <DawnScene phase={entryPhase} paused={backgroundPaused} /> : <VoidScene phase={entryPhase} paused={backgroundPaused} />}
           {entryPhase === 'warp' && <div className="pl-entry-flash" aria-hidden="true" />}
           {entryPhase !== 'hall' ? (
             <MainMenuView
@@ -124,6 +126,7 @@ export default function StartScreen() {
               onDeleteSave={h.handleDeleteSave}
               onImportSave={h.handleImportSave}
               onExportSave={h.handleExportSave}
+              onOverlayActiveChange={setHallOverlayActive}
             />
           )}
         </div>

@@ -43,6 +43,9 @@ import {
 } from './normalize';
 import { STORAGE_KEYS } from '@/config/storageKeys';
 import { cloneSnapshotWithSharing, shareSnapshotHistory } from '../utils/snapshotSharing';
+import { MAX_ARCHIVE_CARDS, retainEventCards } from './eventRetention';
+import { collapseDuplicateThreads } from './threadDedupe';
+import { checkpointLedger, compactCheckpointSnapshot, compactLegacyCheckpoint, restoreCheckpointLedgers } from './checkpointLedger';
 
 // Task scopes prevent cancelled finalizers from closing a replacement task.
 let loadingEpoch = 0;
@@ -231,6 +234,11 @@ function normalizeMemoryRuntime(raw: unknown): NarrativeMemoryRuntime {
 
   const safe = raw as Record<string, unknown>;
   const normalizeArray = (val: unknown): unknown[] => Array.isArray(val) ? val : [];
+  const archiveCards = normalizeArray(safe.archiveCards)
+    .map((a: unknown) => a && typeof a === 'object' ? normalizeProvenance(a as Record<string, unknown>) : a)
+    .slice(-MAX_ARCHIVE_CARDS) as NarrativeArchiveCard[];
+  const activeThreads = normalizeArray(safe.activeThreads)
+    .map((t: unknown) => t && typeof t === 'object' ? normalizeThread(t as Record<string, unknown>) : t) as NarrativeThread[];
 
   return {
     ...defaults,
@@ -246,23 +254,21 @@ function normalizeMemoryRuntime(raw: unknown): NarrativeMemoryRuntime {
     sceneAnchor: safe.sceneAnchor && typeof safe.sceneAnchor === 'object'
       ? safe.sceneAnchor as SceneAnchor
       : null,
-    activeThreads: normalizeArray(safe.activeThreads)
-      .map((t: unknown) => t && typeof t === 'object' ? normalizeThread(t as Record<string, unknown>) : t) as NarrativeThread[],
+    // 旧存档里同一条线可能有多份 open 副本（写入模型每轮换 id），读档时收拢成一份。
+    activeThreads: collapseDuplicateThreads(activeThreads, archiveCards),
     stateSlots: normalizeArray(safe.stateSlots)
       .map((s: unknown) => s && typeof s === 'object' ? normalizeStateSlot(s as Record<string, unknown>) : s) as NarrativeStateSlot[],
     relationEdges: normalizeArray(safe.relationEdges)
       .map((r: unknown) => r && typeof r === 'object' ? normalizeRelationEdge(r as Record<string, unknown>) : r) as NarrativeRelationEdge[],
     relationNetwork: normalizeArray(safe.relationNetwork)
       .map((r: unknown) => r && typeof r === 'object' ? normalizeRelationNetworkItem(r as Record<string, unknown>) : r) as NarrativeRelationNetworkItem[],
+    // 读档时不再按位置截断：超出热态上限的事件由下一次 createCheckpoint 转入归档。
     eventCards: (normalizeArray(safe.eventCards) as unknown[])
       .map((c: unknown) => c && typeof c === 'object' ? normalizeEventCard(c as Record<string, unknown>) : c)
-      .sort((a: any, b: any) => (Number(b.importance || 0) - Number(a.importance || 0)) || (Number(b.updatedAt || 0) - Number(a.updatedAt || 0)))
-      .slice(0, 50) as NarrativeEventCard[],
+      .sort((a: any, b: any) => (Number(b.importance || 0) - Number(a.importance || 0)) || (Number(b.updatedAt || 0) - Number(a.updatedAt || 0))) as NarrativeEventCard[],
     entityCards: normalizeArray(safe.entityCards)
       .map((c: unknown) => c && typeof c === 'object' ? normalizeEntityCard(c as Record<string, unknown>) : c) as NarrativeEntityCard[],
-    archiveCards: normalizeArray(safe.archiveCards)
-      .map((a: unknown) => a && typeof a === 'object' ? normalizeProvenance(a as Record<string, unknown>) : a)
-      .slice(-30) as NarrativeArchiveCard[],
+    archiveCards,
     mutationLog: normalizeArray(safe.mutationLog).slice(-50) as NarrativeMutation[],
     // Message references own checkpoint retention; loading must not invalidate them.
     checkpoints: normalizeArray(safe.checkpoints) as NarrativeCheckpoint[],
@@ -681,7 +687,7 @@ export const useMemoryStore = create<MemoryStoreState & MemoryStoreActions>()((s
       } else {
         cards.push({ ...card, createdAt: card.createdAt || Date.now(), archivedAt: Date.now() });
       }
-      return { memoryRuntime: { ...state.memoryRuntime, archiveCards: cards.slice(-30) } };
+      return { memoryRuntime: { ...state.memoryRuntime, archiveCards: cards.slice(-MAX_ARCHIVE_CARDS) } };
     });
   },
 
@@ -755,23 +761,21 @@ export const useMemoryStore = create<MemoryStoreState & MemoryStoreActions>()((s
       createdAt: thread.createdAt || Date.now(),
       archivedAt: Date.now(),
     }));
+    // 2. 限制 eventCards 数量：超出热态上限的旧事件转入归档，不再直接删除。
+    const { eventCards, archived: archivedEvents } = retainEventCards(state.memoryRuntime.eventCards, retention.maxHotEventCards);
+
     const archiveCards = [...state.memoryRuntime.archiveCards];
-    for (const archived of archivedThreads) {
+    for (const archived of [...archivedThreads, ...archivedEvents]) {
       const index = archiveCards.findIndex(card => card.id === archived.id);
       if (index >= 0) archiveCards[index] = { ...archiveCards[index], ...archived };
       else archiveCards.push(archived);
     }
 
-    // 2. 限制 eventCards 数量（保留最新的）
-    const eventCards = state.memoryRuntime.eventCards.length > retention.maxHotEventCards
-      ? state.memoryRuntime.eventCards.slice(-retention.maxHotEventCards)
-      : state.memoryRuntime.eventCards;
-
     // 3. 更新运行态（应用裁剪）
     const prunedRuntime = {
       ...state.memoryRuntime,
       activeThreads,
-      archiveCards: archiveCards.slice(-30),
+      archiveCards: archiveCards.slice(-MAX_ARCHIVE_CARDS),
       eventCards,
     };
 
@@ -783,7 +787,9 @@ export const useMemoryStore = create<MemoryStoreState & MemoryStoreActions>()((s
       activeThreadCount: prunedRuntime.activeThreads.length,
       eventCount: prunedRuntime.eventCards.length,
       entityCount: prunedRuntime.entityCards.length,
-      snapshot: cloneSnapshotWithSharing(slimCheckpointSnapshot(prunedRuntime), previous?.snapshot),
+      // 原文账本与摘要历史只记位置（见 checkpointLedger.ts），不再每轮复制一整份。
+      ledger: checkpointLedger(prunedRuntime),
+      snapshot: cloneSnapshotWithSharing(compactCheckpointSnapshot(slimCheckpointSnapshot(prunedRuntime)), previous?.snapshot),
       vectorMemory: cloneSnapshotWithSharing(state.vectorMemory, previous?.vectorMemory),
     };
 
@@ -808,6 +814,12 @@ export const useMemoryStore = create<MemoryStoreState & MemoryStoreActions>()((s
     if (!checkpoint?.snapshot) return false;
 
     const restored = normalizeMemoryRuntime(structuredClone(checkpoint.snapshot));
+    if (checkpoint.ledger) {
+      const ledgers = restoreCheckpointLedgers(state.memoryRuntime, checkpoint.ledger);
+      restored.sourceEvents = ledgers.sourceEvents;
+      restored.summarySaveHistory = ledgers.summarySaveHistory;
+      restored.lastSummarySave = ledgers.summarySaveHistory.at(-1) ?? null;
+    }
     restored.checkpoints = state.memoryRuntime.checkpoints;
 
     // 新 checkpoint 带有独立的向量快照。旧 checkpoint 没有该字段时保留当前向量，
@@ -1015,7 +1027,11 @@ export const useMemoryStore = create<MemoryStoreState & MemoryStoreActions>()((s
     const memoryRuntime = data.memoryRuntime
       ? slimMemoryRuntimeForSave(normalizeMemoryRuntime(data.memoryRuntime))
       : null;
-    if (memoryRuntime) memoryRuntime.checkpoints = shareSnapshotHistory(memoryRuntime.checkpoints);
+    if (memoryRuntime) {
+      // 旧存档的检查点各带一整份原文账本；能确认是当前账本前缀的，换成账本位置。
+      memoryRuntime.checkpoints = shareSnapshotHistory(memoryRuntime.checkpoints
+        .map((checkpoint: NarrativeCheckpoint) => compactLegacyCheckpoint(checkpoint, memoryRuntime)));
+    }
 
     const vectorMemory = Array.isArray(data.vectorMemory)
       ? data.vectorMemory

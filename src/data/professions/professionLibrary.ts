@@ -15,6 +15,9 @@ import { abilityDefinitionFromInnateTalent, abilityDefinitionFromProfessionAbili
 import { migrateProfessionPack, normalizeAbilityProposal } from '../../gameplay/protocols';
 import { FANTASY_CORE_PROFESSION_PACK } from './fantasy-core';
 import { WUXIA_CORE_PROFESSION_PACK } from './wuxia-core';
+import { FANREN_CULTIVATION_PROFESSION_PACK } from './fanren-cultivation';
+import { UNIVERSAL_TALENTS_PACK } from './universal-talents';
+import { WARHAMMER_40K_PROFESSION_PACK } from './warhammer40k-paths';
 import { fallbackProfessionAccent, fallbackProfessionEmblem, isProfessionAccentKey, isProfessionEmblemKey } from './professionVisuals';
 import { safeSetItem } from '../../storage/safeStorage';
 
@@ -153,7 +156,7 @@ const EXTENSIONS: Record<string, ProfessionAbilityDef[]> = {
 
 const PROFESSION_PRIMARY_STAT: Record<string, CombatScalingStatId> = {
   warrior: 'dim1', mage: 'dim4', rogue: 'dim3', cleric: 'dim5', paladin: 'dim1',
-  swordsman: 'dim3', bladesman: 'dim1', spearmaster: 'dim1', unarmed: 'dim2',
+  swordsman: 'dim3', bladesman: 'dim1', spearmaster: 'dim1', unarmed: 'dim2', healer: 'dim4', qimen: 'dim4',
 };
 
 const PROFESSION_CHECK_STAT: Record<string, CombatScalingStatId> = {
@@ -163,7 +166,7 @@ const PROFESSION_CHECK_STAT: Record<string, CombatScalingStatId> = {
 
 const PROFESSION_PASSIVE_FOCUS: Record<string, keyof NonNullable<ProfessionAbilityMechanics['combat']>> = {
   warrior: 'armor', mage: 'accuracy', rogue: 'initiative', cleric: 'healing', paladin: 'armor',
-  swordsman: 'accuracy', bladesman: 'damage', spearmaster: 'accuracy', unarmed: 'armor',
+  swordsman: 'accuracy', bladesman: 'damage', spearmaster: 'accuracy', unarmed: 'armor', healer: 'healing', qimen: 'accuracy',
 };
 
 const ROOT_MECHANICS: Record<string, ProfessionAbilityMechanics> = {
@@ -228,7 +231,8 @@ function enrichProfession(source: ProfessionDef): ProfessionDef {
         id: item.id,
         name: item.name,
         description: item.description,
-        scaling: combatAction.scaling?.length ? combatAction.scaling : [{
+        // 保留旧包显式声明的零基础值。未声明伤害或治疗的纯状态招式无需生成数值加成。
+        scaling: combatAction.scaling?.length || (combatAction.damage == null && combatAction.healing == null) ? combatAction.scaling : [{
           statId: PROFESSION_PRIMARY_STAT[source.id] ?? 'dim1',
           coefficient: type === 'ultimate' ? 0.2 : 0.08,
           appliesTo: scalingTarget,
@@ -391,6 +395,9 @@ export function professionPackFromV2(pack: ProfessionPackV2): ProfessionPack {
 export const BUILTIN_PROFESSION_PACKS: ProfessionPack[] = [
   makePack('fantasy-core', '经典幻想职业典藏', '战士、法师、游侠、盗贼、牧师与圣骑士组成的六职业完整能力树。', FANTASY_CORE_PROFESSION_PACK, ['奇幻', 'DND', '冒险']),
   makePack('wuxia-core', '江湖武学职业典藏', '剑、刀、枪、拳、医者与奇门六条道路及独立生活技艺。', WUXIA_CORE_PROFESSION_PACK, ['武侠', '江湖']),
+  makePack('fanren-cultivation', '凡人修仙道途典藏', '剑、刀、体、丹、器、符、阵、御兽、蛊虫、血修、魂修、魔修十二大修仙道途，内置 120 项金字塔分布天赋（普通54 / 精良30 / 稀有20 / 史诗8 / 传说神技8）及十六项修仙百艺。', FANREN_CULTIVATION_PROFESSION_PACK, ['凡人修仙传', '修仙', '灵根', '百艺']),
+  makePack('universal-talents', '通用天赋典藏（100项）', '适用于任何自创世界的独立通用天赋包，按金字塔比例分布（普通46 / 精良24 / 稀有16 / 史诗8 / 传说神技6）。', UNIVERSAL_TALENTS_PACK, ['通用', '天赋', '自创世界']),
+  makePack('warhammer40k-paths', '战锤40K帝国与异形道途典藏', '星际战士、审判庭、机械神教、星界军、灵能者、战斗修女、行商浪人、刺客庭、混沌冠军、灵族、欧克与钛星十二大道途，内置 100 项金字塔分布天赋（46/24/16/8/6）及 16 项帝国技艺。', WARHAMMER_40K_PROFESSION_PACK, ['战锤40K', '科幻', '哥特']),
 ];
 
 /** Canonical v2 packages used by runtime/editor integrations. */
@@ -474,7 +481,11 @@ export function validateProfessionPack(value: unknown): ProfessionPackValidation
     else seenIds.set(id, path);
   };
   registerId(pack.manifest.id, 'manifest.id');
-  if (pack.professions.length === 0) pushValidationError(errors, { code: 'profession-count', path: 'professions', message: '职业包至少需要一个职业。' });
+  // 独立天赋包明确允许无职业，且两个目录都为空。职业包仍需通过完整的职业树和技能校验。
+  const raw = asRecord(value);
+  const talentsOnly = raw?.allowNoProfession === true && Array.isArray(raw.professions) && raw.professions.length === 0
+    && Array.isArray(raw.freeSkills) && raw.freeSkills.length === 0 && pack.innateTalents.length >= 12;
+  if (!talentsOnly && pack.professions.length === 0) pushValidationError(errors, { code: 'profession-count', path: 'professions', message: '职业包至少需要一个职业。' });
   for (const [professionIndex, profession] of pack.professions.entries()) {
     const professionPath = `professions[${professionIndex}]`;
     registerId(profession.id, `${professionPath}.id`);
@@ -520,7 +531,7 @@ export function validateProfessionPack(value: unknown): ProfessionPackValidation
     registerId(talent.id, `innateTalents.${talent.id}`);
     if (!isMechanicalAbilityDefinition(talent)) pushValidationError(errors, { code: 'missing-mechanics', path: `innateTalents[${index}]`, message: `先天天赋「${talent.name}」没有可执行机械。` });
   }
-  if (pack.freeSkills.length < 12) pushValidationError(errors, { code: 'free-skill-count', path: 'freeSkills', message: '职业包至少需要 12 个自由技能。' });
+  if (!talentsOnly && pack.freeSkills.length < 12) pushValidationError(errors, { code: 'free-skill-count', path: 'freeSkills', message: '职业包至少需要 12 个自由技能。' });
   for (const [index, skill] of pack.freeSkills.entries()) {
     registerId(skill.id, `freeSkills.${skill.id}`);
     if (!isMechanicalAbilityDefinition(skill)) pushValidationError(errors, { code: 'missing-mechanics', path: `freeSkills[${index}]`, message: `自由技能「${skill.name}」没有可执行机械。` });

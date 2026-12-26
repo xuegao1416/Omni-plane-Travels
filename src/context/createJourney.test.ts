@@ -4,6 +4,13 @@ import { VariableManager } from '../engine/variableManager';
 import type { GameSave } from '../storage/db';
 import type { DirectorDefinition } from '../director/definitionTypes';
 import type { ProfessionModuleSchema } from '../modules/schema';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { resolveProfessionBinding } from '../data/professions';
+import { restoreGameplayManager } from '../engine/sessionRestore';
+import { buildMainGameplayContext } from '../engine/turn/prompt';
+import StepProfessionTalents from '../components/start/StepProfessionTalents';
+import ProfessionTreePanel from '../components/game/panels/ProfessionTreePanel';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -83,6 +90,34 @@ test('module failure cannot save or replace the old owner and releases the doubl
   expect(h.owner()).toBe('old-journey');
   await expect(h.journey.start(input())).rejects.toThrow('模块初始化失败');
   expect(runModules).toHaveBeenCalledTimes(2);
+});
+
+test('独立天赋包从创角、存盘到正文和游戏面板都保留已选天赋与初始自由技能', async () => {
+  const draft = input();
+  const binding = { packIds: ['universal-talents'] };
+  const config = resolveProfessionBinding(binding);
+  draft.world!.modules = [{ moduleId: 'profession', name: '先天天赋', enabled: true, moduleConfig: binding }];
+  draft.profile.innateTalentIds = ['ut_c01'];
+  draft.profile.initialSkills = { 念力屏障: { 类型: '异能', 描述: '挡下飞石', 品质: '稀有' } };
+  const creation = renderToStaticMarkup(createElement(StepProfessionTalents, {
+    config, personalInfo: draft.profile, setPersonalInfo() {}, pointScale: 1,
+  }));
+  expect(creation).toContain('早睡早起');
+  expect(creation).not.toContain('翻开职业牌阵');
+  const result = await harness({ resolveProfession: resolveProfessionBinding }).journey.start(draft);
+  if (result.status !== 'created') throw Error('expected creation');
+  const restored = restoreGameplayManager(result.save, draft.world);
+  const state = restored.getState();
+  expect(state.v3?.abilityInstances?.ut_c01?.runtime.rank).toBe(1);
+  const prompt = buildMainGameplayContext(restored.createSafeSnapshotForPrompt(), draft.world, '我决定连夜赶路。');
+  expect(prompt.settledFacts).toContain('早睡早起');
+  expect(prompt.settledFacts).toContain('熬夜值守不易犯困');
+  expect(prompt.settledFacts).toContain('念力屏障');
+  expect(prompt.settledFacts).not.toContain('死亡回归');
+  const play = renderToStaticMarkup(createElement(ProfessionTreePanel, {
+    config, gameState: state, currentTick: 0, onUnlock() {}, onUse() {},
+  }));
+  expect(play).toContain('早睡早起');
 });
 
 test('resolved profession library rules are frozen while the name dialog is open', async () => {

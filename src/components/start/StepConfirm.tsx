@@ -1,4 +1,5 @@
 import type { PlayerProfile } from '../../storage/db';
+import type { WorldTimelineDef } from '../../data/worlds-schema';
 import type { CombatRiskMode } from '../../gameplay/protocols';
 import type { SegmentDef } from './StepCharacterHistory';
 import {
@@ -17,12 +18,14 @@ interface StepConfirmProps {
   segmentDefs: SegmentDef[];
   segments: Record<string, string>;
   selectedWorldName?: string;
+  selectedTimeline?: WorldTimelineDef;
   worldSummary?: string;
   portraitSource?: string;
   onStartGame: () => void;
   onPrev: () => void;
   showNavigation?: boolean;
   hasProfession?: boolean;
+  hasProfessionTree?: boolean;
   hasCombat?: boolean;
   showDifficulty?: boolean;
   combatRiskMode?: CombatRiskMode;
@@ -31,10 +34,10 @@ interface StepConfirmProps {
 }
 
 export default function StepConfirm({
-  personalInfo, segmentDefs, segments, selectedWorldName, worldSummary, portraitSource, onStartGame, onPrev, showNavigation = true, hasProfession = false, hasCombat = false, showDifficulty = false, combatRiskMode = 'normal', pointScale = 1, creationSpending,
+  personalInfo, segmentDefs, segments, selectedWorldName, selectedTimeline, worldSummary, portraitSource, onStartGame, onPrev, showNavigation = true, hasProfession = false, hasProfessionTree = hasProfession, hasCombat = false, showDifficulty = false, combatRiskMode = 'normal', pointScale = 1, creationSpending,
 }: StepConfirmProps) {
   const npcCount = personalInfo.customNpcs.length;
-  const skillCount = hasProfession ? 0 : Object.keys(personalInfo.initialSkills).length;
+  const skillCount = hasProfessionTree ? 0 : Object.keys(personalInfo.initialSkills).length;
   const itemCount = Object.keys(personalInfo.initialItems).length;
   const hasSegments = Object.values(segments).some(v => v.trim());
   const creationPool = computeCreationPool(combatRiskMode, pointScale);
@@ -72,6 +75,7 @@ export default function StepConfirm({
             <ConfirmRow label="年龄" value={personalInfo.age} />
             <ConfirmRow label="视角" value={personalInfo.perspective} />
             <ConfirmRow label="职业" value={personalInfo.career} />
+            {selectedTimeline && <ConfirmRow label="时间线" value={`${selectedTimeline.name}（${selectedTimeline.eraLabel}）`} ok />}
             {hasProfession && <ConfirmRow label="先天天赋" value={`${personalInfo.innateTalentIds?.length ?? 0}个`} ok />}
             {skillCount > 0 && <ConfirmRow label="初始技能" value={`${skillCount}个`} ok />}
             {itemCount > 0 && <ConfirmRow label="初始物品" value={`${itemCount}个`} ok />}

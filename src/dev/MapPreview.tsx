@@ -11,6 +11,8 @@
  *   &world=<id>                   render a built-in world's own map instead of a template (e.g. wuxia_world)
  *   &select=<id>                  preselect a location (editor: `region:<id>` / `route:<id>` also work)
  *   &empty=1                      editor only: start from a blank map
+ *   &local=1                      play only: add sample local sub-places (written in deliberately sloppy AI formats) and open the local map
+ *   &card=1                       with &local=1: render only the right-panel minimap card size (compact local map)
  */
 import { useMemo, useState } from 'react';
 import { UISettingsProvider } from '../context/UISettingsContext';
@@ -26,6 +28,8 @@ import { pendingLocations } from '../domains/map/generation';
 import type { MapModuleSchema, MapTheme } from '../domains/map/types';
 import { DEFAULT_MODULE_FACTORIES, MODULE_NAME_MAP } from '../components/start/worldEditorForm/types';
 import MapView from '../components/map/MapView';
+import LocalMap, { localParentOf } from '../components/map/LocalMap';
+import { LOCAL_FIXTURES, applyLocalFixture } from './localMapFixtures';
 import MapEditorWorkspace from '../components/map/MapEditorWorkspace';
 import WorldEditorForm from '../components/start/WorldEditorForm';
 import WorldDetailOverlay from '../components/start/orrery/WorldDetailOverlay';
@@ -117,14 +121,21 @@ export default function MapPreview() {
   const hasOwnMap = Boolean(builtin && mapConfigOf(builtin));
   const world = useMemo<WorldDef>(() => (builtin && hasOwnMap ? builtin : previewWorld(theme, as)), [builtin, hasOwnMap, theme, as]);
   const steps = useMemo(() => (hasOwnMap ? [] : TRAILS[theme]), [hasOwnMap, theme]);
-  const state = useMemo(() => mode === 'play' ? previewState(world, steps) : null, [world, mode, steps]);
-  const view = useMemo(() => buildMapViewModel(world, state, { atlas: mode !== 'play' }), [world, state, mode]);
+  const localFixture = params.get('local') && !hasOwnMap ? LOCAL_FIXTURES[theme] : undefined;
+  const state = useMemo(() => {
+    if (mode !== 'play') return null;
+    const base = previewState(world, steps);
+    return localFixture ? applyLocalFixture(world, base, localFixture) : base;
+  }, [world, mode, steps, localFixture]);
+  const [realmId, setRealmId] = useState<string | undefined>(params.get('realm') ?? undefined);
+  const view = useMemo(() => buildMapViewModel(world, state, { atlas: mode !== 'play', realmId }), [world, state, mode, realmId]);
   const [selected, setSelected] = useState<string | null>(params.get('select'));
+  const [localParent, setLocalParent] = useState<string | null>(() => (localFixture ? localFixture.parentId : null));
   if (worldId && !hasOwnMap) {
     return (
       <UISettingsProvider>
         <p style={{ padding: 24, color: '#c9d4e8', fontFamily: 'system-ui', lineHeight: 1.7 }}>
-          「{worldId}」没有自己的地图模块。<br />可用：wuxia_world / wasteland_apocalypse / stranded_island / japanese_school / desire_metropolis / border_trade
+          「{worldId}」没有自己的地图模块。<br />可用：wuxia_world / wasteland_apocalypse / stranded_island / japanese_school / desire_metropolis / border_trade / fanren_xiuxian
         </p>
       </UISettingsProvider>
     );
@@ -155,10 +166,21 @@ export default function MapPreview() {
     );
   }
   if (!view) return <p>no map</p>;
+  if (params.get('card') && localFixture) {
+    // 右栏小地图卡的尺寸（`&local=1&card=1`）。
+    const parentId = localParentOf(view, view.current?.location.id) ?? localFixture.parentId;
+    return (
+      <UISettingsProvider>
+        <div style={{ position: 'fixed', inset: 0, background: '#14100c', display: 'grid', placeItems: 'center' }}>
+          <div className="map-card__stage" style={{ width: 280, height: 150 }}><LocalMap view={view} parentId={parentId} theme={view.theme} compact /></div>
+        </div>
+      </UISettingsProvider>
+    );
+  }
   return (
     <UISettingsProvider>
       <div style={{ position: 'fixed', inset: 0, background: '#0b0f1c' }}>
-        <MapView view={view} initialMode={params.get('view') === '3d' ? '3d' : '2d'} selectedId={selected} onSelect={setSelected} />
+        <MapView view={view} initialMode={params.get('view') === '3d' ? '3d' : '2d'} selectedId={selected} onSelect={setSelected} localParentId={localParent} onLocalParentChange={setLocalParent} onRealmChange={setRealmId} />
       </div>
     </UISettingsProvider>
   );

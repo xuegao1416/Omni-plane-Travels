@@ -26,6 +26,7 @@ export interface StarfieldProps {
   spin?: number;
   density?: number;
   meteors?: boolean;
+  paused?: boolean;
   className?: string;
 }
 
@@ -35,10 +36,14 @@ const prefersReducedMotion = () => typeof window !== 'undefined' && window.match
  * Canvas sky shared by the home screen and the hall. It turns slowly around
  * the screen centre (the orrery's axis) and can "warp" for transitions.
  */
-export default function Starfield({ warp = 0, spin = 0.6, density = 1, meteors = true, className = '' }: StarfieldProps) {
+export default function Starfield({ warp = 0, spin = 0.6, density = 1, meteors = true, paused = false, className = '' }: StarfieldProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const warpTarget = useRef(warp);
   warpTarget.current = warp;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const pauseRef = useRef<(() => void) | null>(null);
+  const resumeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -156,18 +161,35 @@ export default function Starfield({ warp = 0, spin = 0.6, density = 1, meteors =
     };
 
     const loop = (now: number) => {
+      if (pausedRef.current) { frame = 0; return; }
       const dt = Math.min(.05, (now - last) / 1000);
       last = now;
       if (!document.hidden) draw(dt, now);
       frame = requestAnimationFrame(loop);
     };
 
+    const pauseLoop = () => {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    };
+    const resumeLoop = () => {
+      if (reduced || frame || pausedRef.current) return;
+      last = performance.now();
+      frame = requestAnimationFrame(loop);
+    };
+    pauseRef.current = pauseLoop;
+    resumeRef.current = resumeLoop;
+
     resize();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
     observer?.observe(canvas);
-    if (!reduced) frame = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
+    if (!reduced && !pausedRef.current) frame = requestAnimationFrame(loop);
+    return () => { pauseLoop(); pauseRef.current = null; resumeRef.current = null; observer?.disconnect(); };
   }, [density, meteors, spin]);
+
+  useEffect(() => {
+    if (paused) pauseRef.current?.();
+    else resumeRef.current?.();
+  }, [paused]);
 
   return <canvas ref={canvasRef} className={`pl-starfield ${className}`} aria-hidden="true" />;
 }

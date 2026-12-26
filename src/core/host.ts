@@ -164,7 +164,7 @@ class Session {
     this.rng = new Rng(runtime.rng);
     this.turn = currentTurn(draft);
     const clock = draft.世界?.时间系统?.时钟;
-    const config = getTimeSystemFromWorld(host.world);
+    const config = getTimeSystemFromWorld(host.world, draft.世界?.当前时间线?.id);
     const indices = clock ? getWorldClockIndices(clock, config) : undefined;
     this.minute = clock?.elapsedMinutes ?? 0;
     this.hourOfDay = indices?.hourOfDay ?? 8;
@@ -413,7 +413,7 @@ export class GameplayHost {
 
   /** 结算 previousClock → 当前时钟之间跨过的周期；返回经过的分钟数。 */
   private runCycles(session: Session, previousClock: WorldClockState | undefined, key: string): number {
-    const config = getTimeSystemFromWorld(this.world);
+    const config = getTimeSystemFromWorld(this.world, session.draft.世界?.当前时间线?.id);
     const nextClock = session.draft.世界?.时间系统?.时钟;
     const cycles = crossedCycles(previousClock, nextClock, config);
     const minutes = nextClock && previousClock ? nextClock.elapsedMinutes - previousClock.elapsedMinutes : 0;
@@ -555,8 +555,13 @@ export class GameplayHost {
     const session = this.session(state, 'system', 'summary');
     const out: Array<{ moduleId: string; label: string; text: string }> = [];
     for (const entry of this.modules) {
-      const text = entry.module.summarize?.(session.draft, this.context(entry, session, 0), audience)?.trim();
-      if (text) out.push({ moduleId: entry.module.id, label: entry.module.label, text });
+      try {
+        const text = entry.module.summarize?.(session.draft, this.context(entry, session, 0), audience)?.trim();
+        if (text) out.push({ moduleId: entry.module.id, label: entry.module.label, text });
+      } catch (error) {
+        // 一项自定义配置损坏时仍要传递其他模块的有效事实。
+        console.warn(`[玩法] ${entry.module.id} 的 ${audience} 摘要生成失败`, error);
+      }
     }
     return out;
   }

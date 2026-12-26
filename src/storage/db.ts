@@ -74,6 +74,8 @@ export interface PortraitSettings {
 export interface PlayerProfile {
   /** Creation-only role selection, fixed to the immutable plot version. */
   directorRole?: import('../director/initialIdentity').DirectorPlayerSelection;
+  /** Creation-only selected timeline/era ID for multi-timeline worlds. */
+  timelineId?: string;
   // 基础信息
   name: string;
   gender: string;

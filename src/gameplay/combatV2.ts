@@ -749,6 +749,11 @@ function targetsFor(session: CombatSessionV2, actor: CombatParticipantV2, target
   return target ? [target] : [];
 }
 
+/** 解毒只影响带持续伤害的状态，不误删增益或其他减益。 */
+export function firstDamagingStatus(unit: CombatParticipantV2 | undefined): CombatStatusV2 | undefined {
+  return unit?.typedStatuses?.find(status => (status.damagePerRound ?? 0) > 0 && status.remainingRounds > 0);
+}
+
 function scalingBonus(action: CombatActionDefinition | undefined, actor: CombatParticipantV2, appliesTo: 'damage' | 'healing' | 'accuracy'): number {
   return (action?.scaling ?? []).reduce((total, scaling) => {
     if ((scaling.appliesTo ?? 'damage') !== appliesTo) return total;
@@ -927,7 +932,7 @@ export function previewCombatAbilityV2(
       ? costState.reason
       : action.target !== 'none' && targets.length === 0
         ? '当前没有合法目标'
-        : '';
+        : action.cleansesDamageOverTime && !firstDamagingStatus(target) ? '目标没有持续伤害状态' : '';
   return {
     costs: costState.costs,
     cooldownRounds,
@@ -1178,6 +1183,9 @@ export function resolveCombatCommandV2(sessionInput: CombatSessionV2, input: Com
     const mode = action?.target ?? 'enemy';
     const resolvedTargets = targetsFor(session, actor, input.targetIds, mode);
     if (mode !== 'none' && resolvedTargets.length === 0) return rejectCommand(session, input, '技能目标无效');
+    if (action?.cleansesDamageOverTime && !resolvedTargets.some(firstDamagingStatus)) {
+      return rejectCommand(session, input, '目标没有持续伤害状态');
+    }
     record.targetIds = resolvedTargets.map(target => target.id);
     if (definition) {
       const costState = getCombatAbilityCostsV2(actor, definition, session.statLabels);
@@ -1195,6 +1203,11 @@ export function resolveCombatCommandV2(sessionInput: CombatSessionV2, input: Com
     for (const resolvedTarget of resolvedTargets) {
       if (damage > 0 && (mode === 'enemy' || mode === 'area')) resolveAttack(session, actor, resolvedTarget, damage, accuracy, actor.critChance ?? 0.05, record);
       if (healing > 0) resolveHealing(resolvedTarget, healing, record);
+      const removed = action?.cleansesDamageOverTime && firstDamagingStatus(resolvedTarget);
+      if (removed) {
+        resolvedTarget.typedStatuses = resolvedTarget.typedStatuses?.filter(status => status !== removed);
+        record.statusChanges.push({ targetId: resolvedTarget.id, statusId: removed.id, operation: 'removed', stacks: removed.stacks });
+      }
       if (action?.appliesStatus) applyStatus(resolvedTarget, { id: action.appliesStatus.id, name: action.appliesStatus.name, remainingRounds: action.appliesStatus.durationRounds ?? 1, stacks: 1, damagePerRound: action.appliesStatus.damagePerRound, modifiers: action.appliesStatus.modifiers }, record);
     }
   }
@@ -1222,8 +1235,13 @@ export function chooseAutomaticCommand(session: CombatSessionV2, unitId: string,
     : [];
   const healingAbility = usableSkills.find(definition => (definition.mechanics?.combatAction?.healing ?? definition.mechanics?.combat?.healing ?? 0) > 0);
   const weakestAlly = allies.sort((left, right) => left.hp / left.maxHp - right.hp / right.maxHp)[0];
-  if (strategy === 'support' && healingAbility && weakestAlly && weakestAlly.hp < weakestAlly.maxHp) {
+  if ((strategy === 'support' || strategy === 'balanced') && healingAbility && weakestAlly && weakestAlly.hp < weakestAlly.maxHp) {
     return { commandId: `${session.id}:auto:${unitId}:${session.round}:support`, unitId, kind: 'skill', abilityId: healingAbility.id, targetIds: [weakestAlly.id] };
+  }
+  const cleanse = usableSkills.find(definition => definition.mechanics?.combatAction?.cleansesDamageOverTime);
+  const afflicted = allies.find(firstDamagingStatus);
+  if ((strategy === 'support' || strategy === 'balanced') && cleanse && afflicted) {
+    return { commandId: `${session.id}:auto:${unitId}:${session.round}:cleanse`, unitId, kind: 'skill', abilityId: cleanse.id, targetIds: [afflicted.id] };
   }
   if (strategy === 'defensive' && actor && actor.hp / actor.maxHp <= 0.6) {
     return { commandId: `${session.id}:auto:${unitId}:${session.round}:defend`, unitId, kind: 'defend', targetIds: [unitId] };
@@ -1232,7 +1250,12 @@ export function chooseAutomaticCommand(session: CombatSessionV2, unitId: string,
   const damagingSkills = usableSkills
     .filter(definition => (definition.mechanics?.combatAction?.damage ?? definition.mechanics?.combat?.damage ?? 0) > 0)
     .sort((left, right) => (right.mechanics?.combatAction?.damage ?? right.mechanics?.combat?.damage ?? 0) - (left.mechanics?.combatAction?.damage ?? left.mechanics?.combat?.damage ?? 0));
-  const chosenSkill = strategy === 'aggressive' ? damagingSkills[0] : strategy === 'balanced' || strategy === 'support' ? usableSkills[0] : undefined;
+  const offensive = usableSkills.find(definition => {
+    const action = definition.mechanics?.combatAction;
+    return action && (action.target === 'enemy' || action.target === 'area' || !action.target)
+      && (!action.appliesStatus || !target?.typedStatuses?.some(status => status.id === action.appliesStatus!.id));
+  });
+  const chosenSkill = strategy === 'aggressive' ? damagingSkills[0] : strategy === 'balanced' || strategy === 'support' ? offensive : undefined;
   return {
     commandId: `${session.id}:auto:${unitId}:${session.round}:${strategy}`,
     unitId,

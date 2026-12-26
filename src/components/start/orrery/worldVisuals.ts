@@ -2,6 +2,8 @@ import type { WorldDef } from '../../../data/worldLoader';
 import { resolveWorldArtwork } from '../../../data/worldArtwork';
 
 export const BUILTIN_WORLD_ORDER = [
+  'warhammer_40k',
+  'fanren_xiuxian',
   'japanese_school',
   'desire_metropolis',
   'wuxia_world',

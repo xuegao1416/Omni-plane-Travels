@@ -7,6 +7,7 @@ import type { ApiConfig } from '../api/types';
 import type { HistoryPreset } from '../storage/templateStore';
 import { requestStreamWithRetry } from '../api/client';
 import { getAgeStages, getAllSegmentIds } from '../utils/ageStages';
+import { formatTimelineForPrompt, resolveWorldTimeline } from '../time/timelines';
 
 interface UseCharacterHistoryOptions {
   draftOwner: CreationDraftOwner;
@@ -48,9 +49,11 @@ export function useCharacterHistory({
     operation.finish(); operationRef.current = null;
     setIsGenerating(false); setRegeneratingId(null);
   };
-  const getWorldSetting = (worldId: string) => {
+  const getWorldSetting = (worldId: string, timelineId?: string) => {
     const worldData = allWorlds.find(w => w.id === worldId);
-    return (worldId === viewWorld ? worldEntry?.content : undefined) || worldData?.description || '自由穿越模式';
+    const base = (worldId === viewWorld ? worldEntry?.content : undefined) || worldData?.description || '自由穿越模式';
+    const tl = formatTimelineForPrompt(resolveWorldTimeline(worldData, timelineId));
+    return tl ? `${base}\n\n${tl}` : base;
   };
   const getPlayerInfoBlock = (profile: PlayerProfile) => {
     const parts = [
@@ -130,7 +133,7 @@ export function useCharacterHistory({
     const systemPrompt = `你是一位专业的角色背景故事撰写者，擅长为互动小说生成沉浸式的人生经历。请根据以下信息，为玩家生成完整的人生经历。
 
 【世界设定】
-${getWorldSetting(selectedWorld)}
+${getWorldSetting(selectedWorld, personalInfo.timelineId)}
 
 【玩家信息】
 ${getPlayerInfoBlock(personalInfo)}
@@ -237,7 +240,7 @@ ${stagePrompts}`;
     const systemPrompt = `你是一位专业的角色背景故事撰写者。请只为以下阶段生成内容。
 
 【世界设定】
-${getWorldSetting(selectedWorld)}
+${getWorldSetting(selectedWorld, personalInfo.timelineId)}
 
 【玩家信息】
 ${getPlayerInfoBlock(personalInfo)}

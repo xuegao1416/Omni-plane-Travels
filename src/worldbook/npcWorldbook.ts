@@ -68,7 +68,7 @@ export function isCharacterNameMatched(sourceName = '', targetName = ''): boolea
   const source = normalizeCharacterMatchName(sourceName);
   const target = normalizeCharacterMatchName(targetName);
   if (!source || !target) return false;
-  return source.includes(target) || target.includes(source);
+  return source === target;
 }
 
 // ─── TOON 格式构建 ─────────────────────────────────────
@@ -466,11 +466,9 @@ export function shouldSuppressCharacterWorldBookEntry(
   entry: import('./worldInfoEngine').WorldInfoEntry,
   surroundingNpcNames: string[] = [],
 ): boolean {
+  if (!Array.isArray(surroundingNpcNames) || !surroundingNpcNames.length) return false;
   if (!isCharacterWorldBookEntry(entry as unknown as Record<string, unknown>)) return false;
   const targetName = extractCharacterWorldBookName(entry as unknown as Record<string, unknown>);
   if (!targetName) return false;
-  return (Array.isArray(surroundingNpcNames) ? surroundingNpcNames : [])
-    .map(item => String(item || '').trim())
-    .filter(Boolean)
-    .some(name => isCharacterNameMatched(targetName, name));
+  return surroundingNpcNames.some(name => isCharacterNameMatched(targetName, name));
 }

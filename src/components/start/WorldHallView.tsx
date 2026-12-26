@@ -13,7 +13,7 @@ import WorldForkSelectModal from './WorldForkSelectModal';
 import SaveArchiveView from './SaveArchiveView';
 import { NovelImportWorkbench } from './NovelImportWorkbench';
 import { playHallSound } from '../../utils/hallAudio';
-import { canAdvanceHallPage,getHallPageCount } from './worldHallPagination';
+import { canAdvanceHallPage,getBuiltinHallPageCount,getHallPageCount } from './worldHallPagination';
 import Astrolabe from './orrery/Astrolabe';
 import Prism from '../../ui/dawn/Prism';
 import { useEntryLexicon } from '../../ui/dawn/entryLexicon';
@@ -53,6 +53,7 @@ interface WorldHallViewProps {
   onDeleteSave: (id: string) => void | Promise<void>;
   onImportSave: (file: File) => void | Promise<void>;
   onExportSave: (id: string) => void | Promise<void>;
+  onOverlayActiveChange?: (active: boolean) => void;
 }
 
 interface DetailState {
@@ -102,16 +103,20 @@ export default function WorldHallView({
   onDeleteSave,
   onImportSave,
   onExportSave,
+  onOverlayActiveChange,
 }: WorldHallViewProps) {
   const builtinWorlds = useMemo(
     () => BUILTIN_WORLD_ORDER.map(id => allWorlds.find(world => world.id === id)).filter((world): world is WorldDef => Boolean(world)),
     [allWorlds],
   );
   const customWorlds = useMemo(() => allWorlds.filter(world => !BUILTIN_WORLD_SET.has(world.id)), [allWorlds]);
-  const pageCount = getHallPageCount(customWorlds.length);
+  const builtinPageCount = getBuiltinHallPageCount(builtinWorlds.length);
+  const pageCount = getHallPageCount(customWorlds.length, builtinWorlds.length);
   const [hallPage, setHallPage] = useState(() => {
+    const builtinIndex = builtinWorlds.findIndex(world => world.id === selectedWorld);
+    if (builtinIndex >= 0) return Math.floor(builtinIndex / SLOTS_PER_PAGE);
     const customIndex = customWorlds.findIndex(world => world.id === selectedWorld);
-    return customIndex >= 0 ? 1 + Math.floor(customIndex / SLOTS_PER_PAGE) : 0;
+    return customIndex >= 0 ? builtinPageCount + Math.floor(customIndex / SLOTS_PER_PAGE) : 0;
   });
   const [pageDirection, setPageDirection] = useState<1 | -1>(1);
   // 翻页后改用左右滑入动画，不再重播「从星核弹出」。
@@ -134,6 +139,11 @@ export default function WorldHallView({
   useEffect(() => { setHallPage(page => Math.min(page, pageCount - 1)); }, [pageCount]);
 
   useEffect(() => {
+    onOverlayActiveChange?.(novelOpen);
+    return () => { onOverlayActiveChange?.(false); };
+  }, [novelOpen, onOverlayActiveChange]);
+
+  useEffect(() => {
     if (!menuOpen) return undefined;
     const close = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false); };
     const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false); };
@@ -142,17 +152,21 @@ export default function WorldHallView({
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [menuOpen]);
 
-  const pageWorlds = hallPage === 0 ? builtinWorlds : customWorlds.slice((hallPage - 1) * SLOTS_PER_PAGE, hallPage * SLOTS_PER_PAGE);
-  const showEmptySlot = hallPage > 0 && pageWorlds.length < SLOTS_PER_PAGE;
-  const canGoToNextPage = canAdvanceHallPage(hallPage, pageWorlds.length);
+  const isBuiltinPage = hallPage < builtinPageCount;
+  const pageWorlds = isBuiltinPage
+    ? builtinWorlds.slice(hallPage * SLOTS_PER_PAGE, (hallPage + 1) * SLOTS_PER_PAGE)
+    : customWorlds.slice((hallPage - builtinPageCount) * SLOTS_PER_PAGE, (hallPage - builtinPageCount + 1) * SLOTS_PER_PAGE);
+  const showEmptySlot = !isBuiltinPage && pageWorlds.length < SLOTS_PER_PAGE;
+  const canGoToNextPage = canAdvanceHallPage(hallPage, pageWorlds.length, builtinWorlds.length);
   const focusWorld = pageWorlds.find(world => world.id === hoveredId)
     ?? pageWorlds.find(world => world.id === selectedWorld)
     ?? null;
   const focusIndex = focusWorld ? pageWorlds.indexOf(focusWorld) : -1;
   const slotCount = SLOTS_PER_PAGE;
 
-  // 晨雾琉璃: the 3D rotunda puts the bonfire under the core and a medallion under every
-  // slot (all six, so the camera framing does not change with the page's world count).
+  // Both entry scenes frame the hall from its layout: the dawn rotunda puts the bonfire under
+  // the core and a medallion under every slot, the night star chart a sun and a socket with a
+  // light column (all six slots, so the camera framing does not change with the page's world count).
   const sceneSlots = geometry ? Array.from({ length: slotCount }, (_, index) => {
     const slot = getOrbitSlot(geometry, index);
     const world = pageWorlds[index];
@@ -163,7 +177,7 @@ export default function WorldHallView({
       accent: world ? sceneAccent(getWorldVisual(world).accent) : null,
     };
   }) : [];
-  const scenePulse = useDawnHallBridge(uiTheme === 'dawn', stageRef, geometry, sceneSlots, {
+  const scenePulse = useDawnHallBridge(true, stageRef, geometry, sceneSlots, {
     hovered: hoveredId ? pageWorlds.findIndex(world => world.id === hoveredId) : -1,
     selected: pageWorlds.findIndex(world => world.id === selectedWorld),
     coreHover,
@@ -206,6 +220,13 @@ export default function WorldHallView({
     const rect = element.getBoundingClientRect();
     setSelectedWorld(world.id);
     setDetail({ world, originX: rect.left + rect.width / 2, originY: rect.top + rect.height / 2, radius: rect.width / 2 });
+  };
+
+  const getPlaneCodeForWorld = (world: WorldDef) => {
+    const builtinIdx = builtinWorlds.findIndex(item => item.id === world.id);
+    if (builtinIdx >= 0) return planeCode(builtinIdx);
+    const customIdx = customWorlds.findIndex(item => item.id === world.id);
+    return planeCode(builtinWorlds.length + Math.max(0, customIdx));
   };
 
   const handleDeleteCustomWorld = async (worldId: string) => {
@@ -251,7 +272,9 @@ export default function WorldHallView({
     '--pl-cy': `${geometry.cy}px`,
   } as CSSProperties : undefined;
 
-  const sectorLabel = lex.sector(hallPage, ROMAN[hallPage - 1] ?? String(hallPage));
+  const sectorLabel = isBuiltinPage
+    ? lex.sector(hallPage, ROMAN[hallPage] ?? String(hallPage + 1), builtinPageCount)
+    : lex.sector(hallPage, ROMAN[hallPage - builtinPageCount] ?? String(hallPage - builtinPageCount + 1), builtinPageCount);
 
   return (
     <main className={`pl-hall${detail ? ' has-detail' : ''}${arrival ? ' is-arrival' : ''}`} aria-label={lex.hallLabel}>
@@ -339,7 +362,9 @@ export default function WorldHallView({
                 const slot = getOrbitSlot(geometry, index);
                 const visual = getWorldVisual(world);
                 const Icon = resolveWorldIcon(world.icon);
-                const code = planeCode(hallPage === 0 ? index : (hallPage - 1) * SLOTS_PER_PAGE + index + BUILTIN_WORLD_ORDER.length);
+                const code = planeCode(isBuiltinPage
+                  ? hallPage * SLOTS_PER_PAGE + index
+                  : (hallPage - builtinPageCount) * SLOTS_PER_PAGE + index + builtinWorlds.length);
                 const style = {
                   '--x': `${slot.x}px`,
                   '--y': `${slot.y}px`,
@@ -430,8 +455,8 @@ export default function WorldHallView({
             </>
           ) : (
             <>
-              <small>{hallPage === 0 ? lex.pick : lex.emptySector}</small>
-              <b>{hallPage === 0 ? lex.pickHint : lex.emptySectorHint}</b>
+              <small>{isBuiltinPage ? lex.pick : lex.emptySector}</small>
+              <b>{isBuiltinPage ? lex.pickHint : lex.emptySectorHint}</b>
             </>
           )}
         </div>
@@ -441,7 +466,7 @@ export default function WorldHallView({
         <WorldDetailOverlay
           key={detail.world.id}
           world={detail.world}
-          code={planeCode(Math.max(0, allWorlds.indexOf(detail.world)))}
+          code={getPlaneCodeForWorld(detail.world)}
           origin={{ x: detail.originX, y: detail.originY, radius: detail.radius }}
           isCustom={!BUILTIN_WORLD_SET.has(detail.world.id)}
           onClose={() => { playHallSound('back'); setDetail(null); }}

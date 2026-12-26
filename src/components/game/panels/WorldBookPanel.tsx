@@ -13,7 +13,8 @@ export default function WorldBookPanel({ worldId, engine }: WorldBookPanelProps)
   const [showDisabled, setShowDisabled] = useState(true);
   const [editorOpen, setEditorOpen] = useState(false);
 
-  const entries = useMemo(() => mapEntries(worldId), [worldId]);
+  const bound = engine?.variableManager.getBoundWorld();
+  const entries = useMemo(() => mapEntries(worldId, bound), [worldId, bound, editorOpen]);
   const filtered = useMemo(() => filterEntries(entries, search, showDisabled), [entries, search, showDisabled]);
   const grouped = useMemo(() => groupEntries(filtered), [filtered]);
 

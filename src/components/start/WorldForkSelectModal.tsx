@@ -12,16 +12,8 @@ import { forkWorld } from '../../data/worldLoader';
 import DawnFrameV4 from '../shared/dawn/DawnFrameV4';
 import { useDialog } from '../shared/Dialog';
 import { resolveWorldIcon } from '../shared/worldIcons';
+import { BUILTIN_WORLD_ORDER } from './orrery/worldVisuals';
 import '../../ui/screens/ritual-overlays.css';
-
-const BUILTIN_ORDER = [
-  'japanese_school',
-  'desire_metropolis',
-  'wuxia_world',
-  'wasteland_apocalypse',
-  'stranded_island',
-  'border_trade',
-] as const;
 
 interface WorldForkSelectModalProps {
   isOpen: boolean;
@@ -57,7 +49,7 @@ export default function WorldForkSelectModal({
     return () => document.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  const builtins = BUILTIN_ORDER.map(id => WORLDS.find(w => w.id === id)).filter(Boolean) as WorldDef[];
+  const builtins = BUILTIN_WORLD_ORDER.map(id => WORLDS.find(w => w.id === id)).filter(Boolean) as WorldDef[];
 
   const handleBuiltinClick = (world: WorldDef) => {
     // 生成草稿名："日式校园 - 草稿 1"

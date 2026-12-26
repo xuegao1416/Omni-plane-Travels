@@ -76,7 +76,7 @@ export default function ProfessionTarotOverlay({
         </header>
 
         <div
-          className="profession-tarot-fan"
+          className={`profession-tarot-fan${cards.length > 8 ? ' is-dense' : ''}`}
           style={{ '--tarot-count': cards.length } as React.CSSProperties}
           aria-label="可选职业牌"
         >

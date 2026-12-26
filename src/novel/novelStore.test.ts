@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, test } from 'bun:test';
 import { NOVEL_DATASETS_STORE, NOVEL_MATERIALS_STORE, getDB } from '../storage/db';
+import { editNovelMaterial } from './materialDocument';
 import type { NovelAnalysisJob, NovelDataset, NovelSegment } from './types';
 import {
   deleteNovelDataset,
@@ -9,6 +10,9 @@ import {
   listNovelChapters,
   listNovelJobs,
   listNovelSegments,
+  novelAnalysisSourceIdentity,
+  saveNovelAnalysisResult,
+  saveNovelChapter,
   saveNovelDataset,
   saveNovelDatasetHeader,
   saveNovelJob,
@@ -104,5 +108,46 @@ describe('novel partitioned storage', () => {
     await deleteNovelDataset(withOverlay.id);
     expect(await getNovelDataset(withOverlay.id)).toBeUndefined();
     expect(await (await getDB()).get(NOVEL_MATERIALS_STORE, withOverlay.id)).toBeUndefined();
+  });
+
+  test('never leaks _sourceIdentity and preserves concurrent author edits on the fast path', async () => {
+    const dataset = sampleDataset(`novel-store-${Date.now()}-identity`);
+    await saveNovelDataset(dataset);
+    const sourceIdentity = novelAnalysisSourceIdentity(dataset);
+
+    expect(Object.hasOwn((await getNovelDataset(dataset.id))!, '_sourceIdentity')).toBe(false);
+    expect((await (await import('./novelStore')).listNovelDatasets()).every(item => !Object.hasOwn(item, '_sourceIdentity'))).toBe(true);
+    expect(Object.hasOwn((await getNovelRuntimeWindow(dataset.id, 0))!, '_sourceIdentity')).toBe(false);
+
+    // Concurrent author title + material edit using header-only update (no chapters loaded)
+    const edited = editNovelMaterial(dataset, { summary: '并发作者概述' });
+    await saveNovelDatasetHeader({
+      ...edited,
+      chapters: [],
+      chapterCount: 1,
+      title: '并发新标题',
+    });
+    const accepted = await saveNovelAnalysisResult(dataset, sourceIdentity, {
+      generatedMaterial: { summary: '模型概述' },
+      segment: { ...dataset.segments[0], status: 'completed', summary: '完成' },
+    });
+    expect(Object.hasOwn(accepted, '_sourceIdentity')).toBe(false);
+    expect(accepted.title).toBe('并发新标题');
+    expect(accepted.staticMaterial.summary).toBe('并发作者概述');
+    expect(accepted.materialDocument?.generated.summary).toBe('模型概述');
+
+    // Stale analysis after full saveNovelDataset source edit must be rejected
+    const editedSource = {
+      ...dataset,
+      rawText: '第一章\n新原文。',
+      chapters: [{ ...dataset.chapters[0], content: '新原文。' }],
+    };
+    await saveNovelDataset(editedSource);
+    await expect(saveNovelAnalysisResult(dataset, sourceIdentity)).rejects.toThrow('原文或处理范围已修改');
+
+    // Stale analysis after direct saveNovelChapter edit must also be rejected (invalidates cached identity)
+    const nextIdentity = novelAnalysisSourceIdentity(editedSource);
+    await saveNovelChapter({ ...editedSource.chapters[0], content: '直接修改章节。' });
+    await expect(saveNovelAnalysisResult(editedSource, nextIdentity)).rejects.toThrow('原文或处理范围已修改');
   });
 });

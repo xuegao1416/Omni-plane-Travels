@@ -6,7 +6,7 @@ CombatActionKind,
 CombatCommandInputV2,
 CombatSessionV2,
 } from '../../gameplay/protocols';
-import { getCombatAbilityCostsV2,previewCombatAbilityV2,type CombatAutoStrategy } from '../../gameplay/combatV2';
+import { firstDamagingStatus,getCombatAbilityCostsV2,previewCombatAbilityV2,type CombatAutoStrategy } from '../../gameplay/combatV2';
 import { buildCombatViewModel,type CombatUnitCardModel } from '../../gameplay/combatViewModel';
 import CombatBattlefield from './combat/CombatBattlefield';
 import CombatCommandDeck,{ CommandGlyph } from './combat/CombatCommandDeck';
@@ -147,7 +147,11 @@ export default function CombatWireframe({
     const allUnits = [...view.enemyUnits, ...view.allyUnits].filter(unit => unit.isTargetable);
     if (mode === 'none') return [];
     if (mode === 'self') return [actor.id];
-    if (mode === 'ally') return allUnits.filter(unit => unit.side === 'ally').map(unit => unit.id);
+    if (mode === 'ally') {
+      const cleanse = kind === 'skill' && abilities.find(item => item.id === optionId)?.mechanics?.combatAction?.cleansesDamageOverTime;
+      return allUnits.filter(unit => unit.side === 'ally' && (!cleanse ||
+        firstDamagingStatus(session.participants.find(actor => actor.id === unit.id)))).map(unit => unit.id);
+    }
     return allUnits.filter(unit => unit.side === 'enemy').map(unit => unit.id);
   };
 

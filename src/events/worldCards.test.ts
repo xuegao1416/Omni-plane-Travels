@@ -27,8 +27,8 @@ function start(id: string, mutate?: (state: GameState) => void) {
   return { def, host, state: host.prepare(state) };
 }
 
-test('六个内置世界的每张事件卡都能出现（进随机牌堆或有剧情触发器）', () => {
-  const ids = ['border_trade', 'desire_metropolis', 'japanese_school', 'stranded_island', 'wasteland_apocalypse', 'wuxia_world'];
+test('八个内置世界的每张事件卡都能出现（进随机牌堆或有剧情触发器）', () => {
+  const ids = ['border_trade', 'desire_metropolis', 'japanese_school', 'stranded_island', 'wasteland_apocalypse', 'wuxia_world', 'fanren_xiuxian', 'warhammer_40k'];
   for (const id of ids) {
     const def = world(id);
     const shipped = (def.eventPacks ?? []).flatMap(pack => (pack.events ?? []).map(event => `${pack.id}/${event.id}`));
@@ -43,7 +43,7 @@ test('六个内置世界的每张事件卡都能出现（进随机牌堆或有�
   }
 });
 
-test('all 40 shipped cards are stored with valid choices and canonical stat keys', () => {
+test('all 68 shipped cards are stored with valid choices and canonical stat keys', () => {
   let count = 0;
   for (const def of WORLDS) {
     for (const pack of def.eventPacks ?? []) {
@@ -62,7 +62,7 @@ test('all 40 shipped cards are stored with valid choices and canonical stat keys
       }
     }
   }
-  expect(count).toBe(40);
+  expect(count).toBe(68);
 });
 
 describe('内置卡的后果', () => {

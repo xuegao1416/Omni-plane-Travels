@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FANTASY_CORE_PROFESSION_PACK, WUXIA_CORE_PROFESSION_PACK } from '.';
+import { FANTASY_CORE_PROFESSION_PACK, WUXIA_CORE_PROFESSION_PACK, UNIVERSAL_TALENTS_PACK } from '.';
 
 function validatePack(pack: typeof FANTASY_CORE_PROFESSION_PACK) {
   const professionIds = pack.professions.map(item => item.id);
@@ -42,5 +42,24 @@ describe('built-in profession packs', () => {
     expect(WUXIA_CORE_PROFESSION_PACK.freeSkills?.map(item => item.id)).toContain('medicine');
     expect(professionAbilityIds.has('medicine')).toBe(false);
     validateDivineTalents(WUXIA_CORE_PROFESSION_PACK, ['天人合一', '剑心通明·神会', '宿命轮回']);
+  });
+
+  test('ships a 100-talent universal pack with pyramid rarity distribution', () => {
+    const talents = UNIVERSAL_TALENTS_PACK.innateTalents;
+    expect(talents).toHaveLength(100);
+    expect(new Set(talents.map(t => t.id)).size).toBe(100);
+    expect(talents.filter(t => t.rarity === '普通')).toHaveLength(46);
+    expect(talents.filter(t => t.rarity === '精良')).toHaveLength(24);
+    expect(talents.filter(t => t.rarity === '稀有')).toHaveLength(16);
+    expect(talents.filter(t => t.rarity === '史诗')).toHaveLength(8);
+    expect(talents.filter(t => t.rarity === '传说')).toHaveLength(6);
+    validateDivineTalents(UNIVERSAL_TALENTS_PACK, [
+      '系统觉醒·万物面板',
+      '死亡回归·时空回溯',
+      '超凡邪恶·恶意具现',
+      '盛宴·万物吞噬',
+      '诸天聊天群·群主权限',
+      '人生模拟器',
+    ]);
   });
 });

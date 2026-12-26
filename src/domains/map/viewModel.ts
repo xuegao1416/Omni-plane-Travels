@@ -14,6 +14,9 @@ import { allLocations, allRoutes, buildGraph, estimateLeg, formatMinutes, routeK
 import {
   configWithMap, currentLocationOf, legContextFor, mapModuleConfigFor, mapStateOf, regionOf, routeRequirementBlock, type MapModuleConfig,
 } from './module';
+import {
+  hasMapRealms, isRealmUnlocked, projectMapToRealm, realmOfLocation, resolveActiveRealmId,
+} from './realms';
 import { resolveLocation } from './resolve';
 import {
   routeKindLabel,
@@ -26,6 +29,10 @@ export interface MapLocationView {
   location: MapLocation;
   status: MapLocationStatus;
   region?: MapRegion;
+  /** 局部小地点的父大地点名。 */
+  parentName?: string;
+  /** 大地图地点下已知的局部小地点数量。 */
+  childCount: number;
   people: Array<{ id: string; name: string; role: string }>;
   quests: string[];
   markets: Array<{ id: string; name: string }>;
@@ -56,15 +63,23 @@ export interface MapViewModel {
   mode: 'play' | 'atlas';
   title: string;
   current?: MapLocationView;
+  /** 当前位置在大舆图上的锚点（若主角身处局部小地点，则指向其父大地点）。 */
+  macroCurrent?: MapLocationView;
   locations: MapLocationView[];
   routes: MapRouteView[];
   regions: MapRegionView[];
   /** 最近走过的地点（旧 → 新）。 */
   trail: string[];
+  /** 跨界地点 ID → 名称映射（用于轨迹等跨界展示） */
+  locationNames?: Record<string, string>;
   /** 整理过的存档进度（旧存档读进来还没有 state.map 时也有值）；atlas 模式为空。 */
   runtime?: MapRuntimeState;
   stats: { known: number; visited: number; total: number };
   links: Pick<MapModuleConfig, 'stats' | 'survival' | 'dice' | 'combat' | 'progression' | 'profession' | 'business'>;
+  /** 多界舆图：当前显示界域、全部界域清单、当前地点的跨界传送出口。 */
+  activeRealmId?: string;
+  realms?: Array<{ id: string; name: string; title: string; unlocked: boolean; current: boolean; locationCount: number }>;
+  portalExits?: Array<{ route: MapRoute; toLocation: MapLocation; toRealmName: string; unlocked: boolean }>;
 }
 
 export interface TravelLegView {
@@ -123,13 +138,24 @@ function questText(quest: unknown): string {
   return ['任务名', '目标', '描述', '来源'].map(key => typeof record[key] === 'string' ? record[key] as string : '').join(' ');
 }
 
-export function buildMapViewModel(world: WorldDef | undefined, state?: GameState | null, options: { atlas?: boolean; config?: MapModuleSchema } = {}): MapViewModel | null {
-  const config = options.config ? configWithMap(options.config, world) : mapModuleConfigFor(world);
-  if (!config) return null;
-  const map = config.map;
+export function buildMapViewModel(world: WorldDef | undefined, state?: GameState | null, options: { atlas?: boolean; config?: MapModuleSchema; realmId?: string } = {}): MapViewModel | null {
+  const fullConfig = options.config ? configWithMap(options.config, world) : mapModuleConfigFor(world);
+  if (!fullConfig) return null;
+  const fullMap = fullConfig.map;
   const atlas = options.atlas || !state;
-  const runtime: MapRuntimeState | undefined = atlas ? undefined : mapStateOf(state ? createGameplayHost(world, state).prepare(state) : undefined);
-  const locations = allLocations(map, runtime);
+  const preparedState = !atlas && state ? createGameplayHost(world, state).prepare(state) : undefined;
+  const runtime: MapRuntimeState | undefined = atlas ? undefined : mapStateOf(preparedState);
+
+  const multiRealm = hasMapRealms(fullMap);
+  const activeRealmId = multiRealm ? resolveActiveRealmId(fullMap, preparedState, options.realmId, atlas) : undefined;
+  const map = activeRealmId ? projectMapToRealm(fullMap, activeRealmId) : fullMap;
+  const config = activeRealmId ? configWithMap(map, world) : fullConfig;
+
+  const allInWorld = allLocations(fullMap, runtime);
+  const locations = multiRealm && activeRealmId
+    ? allInWorld.filter(location => (location.realmId ?? realmOfLocation(fullMap, location.id, runtime)?.id) === activeRealmId)
+    : allLocations(map, runtime);
+  const realmLocationIds = new Set(locations.map(loc => loc.id));
   const known = (id: string) => atlas || Boolean(runtime?.discovered.includes(id));
   const visited = new Set(runtime?.visited ?? []);
 
@@ -164,9 +190,16 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
     }
   }
 
+  const locationById = new Map(locations.map(location => [location.id, location] as const));
+  const childCounts = new Map<string, number>();
+  for (const location of locations) {
+    if (!location.parentId || !known(location.id)) continue;
+    childCounts.set(location.parentId, (childCounts.get(location.parentId) ?? 0) + 1);
+  }
   const ownedHoldings = new Set(Object.keys(state?.economy?.holdings ?? {}));
   const viewOf = (location: MapLocation): MapLocationView => {
-    const region = regionOf(map, location);
+    const parent = location.parentId ? locationById.get(location.parentId) : undefined;
+    const region = regionOf(map, location) ?? (parent ? regionOf(map, parent) : undefined);
     const status: MapLocationStatus = runtime?.current === location.id ? 'current'
       : visited.has(location.id) ? 'visited' : known(location.id) ? 'known' : 'unknown';
     const links = location.links ?? {};
@@ -174,6 +207,8 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
     const keywordMarkets = (economy?.markets ?? []).filter(market => market.locations.some(keyword => keyword && location.name.includes(keyword))).map(market => market.id);
     return {
       location, status, ...(region ? { region } : {}),
+      ...(parent ? { parentName: parent.name } : {}),
+      childCount: childCounts.get(location.id) ?? 0,
       people: people.get(location.id) ?? [],
       quests: quests.get(location.id) ?? [],
       markets: [...new Set([...(links.markets ?? []), ...keywordMarkets])].filter(id => !economy || marketNames.has(id)).map(id => ({ id, name: marketNames.get(id) ?? id })),
@@ -188,33 +223,69 @@ export function buildMapViewModel(world: WorldDef | undefined, state?: GameState
   const walked = new Set<string>();
   const trail = (runtime?.trail ?? []).map(entry => entry.to);
   for (const entry of runtime?.trail ?? []) if (entry.from) walked.add([entry.from, entry.to].sort().join('|'));
-  const routes = allRoutes(map, runtime).map(route => ({
-    route,
-    known: atlas || (routeKnown(route, runtime) && known(route.from) && known(route.to)),
-    walked: walked.has([route.from, route.to].sort().join('|')),
-  }));
+  const routes = allRoutes(map, runtime)
+    .filter(route => !multiRealm || (realmLocationIds.has(route.from) && realmLocationIds.has(route.to)))
+    .map(route => ({
+      route,
+      known: atlas || (routeKnown(route, runtime) && known(route.from) && known(route.to)),
+      walked: walked.has([route.from, route.to].sort().join('|')),
+    }));
   const regions = map.regions.map((region, index) => ({
     region,
     accent: regionAccent(region, index, config.theme),
     known: atlas || views.some(view => view.status !== 'unknown' && view.region?.id === region.id),
   }));
   const current = views.find(view => view.status === 'current');
+  const macroCurrent = current?.location.parentId
+    ? views.find(view => view.location.id === current.location.parentId) ?? current
+    : current;
+  const realms = multiRealm
+    ? fullMap.realms!.map((realm, index) => ({
+        id: realm.id,
+        name: realm.name,
+        title: realm.title || realm.name,
+        unlocked: atlas || isRealmUnlocked(realm, index, preparedState, fullMap),
+        current: Boolean(runtime?.current && realmOfLocation(fullMap, runtime.current, runtime)?.id === realm.id),
+        locationCount: realm.locations.length,
+      }))
+    : undefined;
+  const portalExits = multiRealm && !atlas && runtime?.current && (fullMap.realmPortals?.length ?? 0) > 0
+    ? fullMap.realmPortals!.flatMap(route => {
+        const toId = route.from === runtime.current ? route.to : (!route.oneWay && route.to === runtime.current ? route.from : undefined);
+        if (!toId) return [];
+        const toLocation = allInWorld.find(loc => loc.id === toId);
+        const toRealm = realmOfLocation(fullMap, toId, runtime);
+        if (!toLocation || !toRealm || toRealm.id === activeRealmId) return [];
+        const tier = Math.trunc(Number(preparedState?.玩家?.当前段位索引) || 0);
+        const unlocked = route.requires?.minTier === undefined || tier >= route.requires.minTier;
+        return [{ route, toLocation, toRealmName: toRealm.name, unlocked }];
+      })
+    : undefined;
   return {
     config: map,
     theme: config.theme,
     mode: atlas ? 'atlas' : 'play',
     title: map.title || world?.name || '世界舆图',
     ...(current ? { current } : {}),
+    ...(macroCurrent ? { macroCurrent } : {}),
     locations: views,
     routes,
     regions,
     trail,
+    locationNames: Object.fromEntries(allInWorld.map(loc => [loc.id, loc.name])),
     ...(runtime ? { runtime } : {}),
-    stats: { known: views.filter(view => view.status !== 'unknown').length, visited: visited.size, total: views.length },
+    stats: {
+      known: views.filter(view => view.status !== 'unknown').length,
+      visited: views.filter(view => visited.has(view.location.id)).length,
+      total: views.length,
+    },
     links: {
       stats: config.stats, survival: config.survival, dice: config.dice, combat: config.combat,
       progression: config.progression, profession: config.profession, business: config.business,
     },
+    ...(activeRealmId ? { activeRealmId } : {}),
+    ...(realms ? { realms } : {}),
+    ...(portalExits?.length ? { portalExits } : {}),
   };
 }
 
@@ -251,7 +322,7 @@ export function planMapTravel(world: WorldDef | undefined, state: GameState, tar
   });
   const stamina = Number(read('player.stamina') ?? 0);
   const firstBlock = legs[0]?.blocked;
-  const tooTired = config.stats && legs[0] && legs[0].stamina > stamina ? `体力不足（需要 ${legs[0].stamina}，现有 ${Math.floor(stamina)}）` : undefined;
+  const tooTired = config.stats && legs[0] && legs[0].stamina > stamina ? `${config.staminaName}不足（需要 ${legs[0].stamina}，现有 ${Math.floor(stamina)}）` : undefined;
   return {
     ok: !firstBlock && !tooTired,
     ...(firstBlock || tooTired ? { reason: firstBlock ?? tooTired } : {}),

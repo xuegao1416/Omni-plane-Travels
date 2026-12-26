@@ -11,19 +11,18 @@ import { PROMPT_INLINE_IMAGE, type PresetPack } from '../../data/builtinPresets'
 import { DRC_FORMAT_REPAIR_PROMPT_ID } from '../../data/presetDrcV12';
 import type { WorldDef } from '../../data/worlds-schema';
 import type { GameState } from '../../schema/variables';
+import { buildModuleContextProjection } from '../../gameplay/moduleRuntime/contextRouter';
+import { formatSnapshotForMainAI } from '../../utils/npcHelpers';
+import type { WorldClockConfig } from '../../time/worldClock';
 import type { PlayerProfile } from '../../storage/db';
 import { ROLE_COGNITION_FIREWALL_CONTENT, ROLE_COGNITION_FIREWALL_TITLE } from '../../utils/roleCognitionFirewall';
 import { GameplayHost } from '../../core/host';
 import { createGameplayHost } from '../../core/registry';
 import { MacroEngine } from '../macroEngine';
 import type { FactMacroAccess } from '../../core/macroFacts';
-import { assembleSystemPrompt, injectAtDepthEntries, type AssembleResult } from '../promptAssembler';
-
-export interface WorldBookInjection {
-  beforeChar?: string;
-  afterChar?: string;
-  atDepthEntries: Array<{ depth: number; content: string }>;
-}
+import { assembleSystemPrompt, injectAtDepthEntries, type AssembleResult, type WorldBookScan } from '../promptAssembler';
+import type { WorldBookInjection } from '../../worldbook';
+export type { WorldBookInjection } from '../../worldbook';
 
 export interface MainPromptInput {
   preset: PresetPack;
@@ -34,7 +33,7 @@ export interface MainPromptInput {
   userText: string;
   round: number;
   varSnapshot: string;
-  worldBook?: WorldBookInjection;
+  worldBook?: WorldBookInjection | WorldBookScan;
   playerProfile?: PlayerProfile | null;
   characterHistory?: string;
   compiledMemoryContext: string;
@@ -155,20 +154,37 @@ export function formatSettledFacts(state: GameState, world: WorldDef | undefined
   return blocks.join('\n\n');
 }
 
+/** 玩家可见的能力与事件结果走正文固定区。预设不含快照，或 NPC、背包挤满快照时仍然有效。 */
+export function buildMainGameplayContext(
+  safeState: GameState, world: WorldDef | undefined, userText: string, clock?: WorldClockConfig,
+): Pick<MainPromptInput, 'varSnapshot' | 'settledFacts'> {
+  const projection = buildModuleContextProjection({ state: safeState, worldDef: world, userText, target: 'main' });
+  const snapshot = formatSnapshotForMainAI(projection.state, clock);
+  const facts = [formatSettledFacts(safeState, world)];
+  if (projection.playerContext) {
+    facts.push([
+      '【玩法状态 · 玩家当前能做什么】',
+      ...projection.playerContext.split('\n').map(line => '- ' + line),
+      '- 尊重玩家指定的手段。行动或选项涉及这些能力时，结合实际效果、冷却和消耗，提供符合情境的做法。携带物品不等于选择使用它，不替玩家发动能力或消耗物品。',
+    ].join('\n'));
+  }
+  if (projection.professionDetail) facts.push('【当前职业】\n' + projection.professionDetail);
+  return {
+    varSnapshot: projection.summary ? `${snapshot}\n### 【模块概览】\n> ${projection.summary}` : snapshot,
+    settledFacts: facts.filter(Boolean).join('\n\n'),
+  };
+}
+
 /** 拼出本回合发给正文模型的完整请求。 */
 export function composeMainPrompt(input: MainPromptInput): MainPromptResult {
   const preset = withInlineImageEntry(input.preset, input.imageConfig);
   const useFormatRepairGuard = !input.internalContinuation && (preset.id === 'deepseek'
     || (preset.id === 'drc_v12' && preset.prompts.some(prompt => prompt.identifier === DRC_FORMAT_REPAIR_PROMPT_ID && prompt.enabled)));
 
-  let wbInjection = '';
-  if (input.worldBook?.beforeChar) wbInjection += input.worldBook.beforeChar + '\n\n';
-  if (input.worldBook?.afterChar) wbInjection += input.worldBook.afterChar + '\n\n';
-
   const macroEngine = new MacroEngine({ facts: input.macroFacts });
   const assembleResult = assembleSystemPrompt(preset, {
     varSnapshot: input.varSnapshot,
-    wbInjection,
+    worldBook: input.worldBook,
     playerProfileBlock: buildPlayerProfileBlock(input.playerProfile, input.characterHistory),
     firewallTitle: ROLE_COGNITION_FIREWALL_TITLE,
     firewallContent: ROLE_COGNITION_FIREWALL_CONTENT,
@@ -190,13 +206,11 @@ export function composeMainPrompt(input: MainPromptInput): MainPromptResult {
   if (input.graphicalCombatEnabled) systemPrompt += GRAPHICAL_COMBAT_BOUNDARY;
   if (!input.internalContinuation && input.turnStartTimeText !== undefined) systemPrompt += timeAdvanceInstruction(input.turnStartTimeText);
 
-  // 世界书 atDepth 条目走宏引擎（{{user}} 等已在组装时绑定），再与预设自带的深度条目合并。
   // depth 相对于本回合完整对话（含当前用户输入）：depth=0 就是生成前最后一条用户上下文。
-  const resolvedWorldBookDepth = (input.worldBook?.atDepthEntries ?? []).map(entry => ({ depth: entry.depth, content: macroEngine.resolve(entry.content) }));
   const chatHistoryWithDepth = injectAtDepthEntries([
     ...input.chatHistory,
     { role: 'user' as const, content: input.userText },
-  ], [...resolvedWorldBookDepth, ...(assembleResult.depthEntries || [])]);
+  ], assembleResult.depthEntries);
   let apiMessages: Message[] = [{ role: 'system', content: systemPrompt }, ...chatHistoryWithDepth];
   // 尾部 assistant 预填充（SillyTavern 兼容：只有第三方预设带这种条目）
   if (assembleResult.assistantPrefill) apiMessages.push({ role: 'assistant', content: assembleResult.assistantPrefill });

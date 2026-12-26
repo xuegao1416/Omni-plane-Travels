@@ -26,6 +26,11 @@ export interface MemoryPipelineContext {
   assistantText?: string;
   /** 最近上下文 */
   recentContext: string;
+  /**
+   * 本轮正文请求中以原文出现的轮次。发送前召回会跳过这些轮次的逐轮摘要/事件，
+   * 避免记忆名额被原文里已有的内容占满。未提供时不做排除。
+   */
+  rawHistoryRounds?: number[];
   /** 玩家名字 */
   playerName: string;
   /** API 配置（记忆系统默认） */
@@ -44,6 +49,10 @@ export interface MemoryPipelineContext {
   /** 当前输入通过真实 embedding 召回的长期事实 */
   _selectedVectorFacts?: Array<VectorMemoryItem & { similarity?: number }>;
   _compiledContext?: string;
+  /** 最近一次编译放进热态层的条目 ID（规划器候选会跳过它们）。 */
+  _compiledHotIds?: Record<'threads' | 'relations' | 'relationNetwork' | 'events' | 'entities', string[]>;
+  /** 本轮由 AI 检索规划选中的条目 ID，编译时排在关键词召回之前。 */
+  _plannerSelectedIds?: string[];
   /** 查询改写阶段数据 */
   _retrievalKeywords?: string[];
   _semanticQuery?: string;

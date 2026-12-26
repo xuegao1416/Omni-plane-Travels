@@ -5,8 +5,6 @@ export const PUBLIC_WORKSHOP_TYPES = [
   'gameplay_module',
   'event_pack',
   'workflow_pack',
-  'adventure_pack',
-  'visual_theme',
 ] as const;
 
 /** These presets may contain private player material and never leave the device. */

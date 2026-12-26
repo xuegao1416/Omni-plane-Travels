@@ -55,12 +55,12 @@ function assignNumber(
 function initializeStats(state: GameState, module: WorldModule, mode: GameplayPrepareMode): void {
   const source = initialSource(module);
   const stats = state.玩家.生存状态 as Record<string, number>;
-  assignNumber(stats, '血量', source.attrA, mode, 80);
-  assignNumber(stats, '体力值', source.attrB, mode, 60);
+  assignNumber(stats, '血量', source.attrA, mode, 100);
+  assignNumber(stats, '体力值', source.attrB, mode, 0);
   for (let index = 1; index <= 6; index++) {
     const id = `dim${index}`;
     const raw = source[id] ?? source[`${id}Value`];
-    if (raw !== undefined) assignNumber(stats, id, raw, mode, 50);
+    if (raw !== undefined) assignNumber(stats, id, raw, mode, 0);
   }
 
   const config = moduleSource(module);

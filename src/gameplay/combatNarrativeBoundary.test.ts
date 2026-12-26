@@ -95,4 +95,20 @@ describe('graphical combat narrative boundary', () => {
   test('does not turn a distant plan to fight into an immediate encounter', () => {
     expect(inferImmediateCombatEncounterRequest('先做准备', '我们计划明天再与敌人开战。', combatState, 11)).toBeUndefined();
   });
+
+  test('武侠日常拔剑、练功和回忆不会拉进战场，随后发生的伏击仍能触发', () => {
+    for (const [user, story] of [
+      ['我拔剑看一眼剑身', '剑身上刻着两个小字。'],
+      ['我挥剑练习格挡', '你对着木桩演练反击敌人的招数。'],
+      ['我拔刀切菜', '你在厨房忙碌起来。'],
+      ['我回忆昨晚的遭遇', '你想起刺客拔剑直取咽喉的那一幕。'],
+    ]) {
+      expect(constrainPreCombatNarrative(story, user).triggered).toBe(false);
+      expect(inferImmediateCombatEncounterRequest(user, story, combatState, 1, { allowResolved: true })).toBeUndefined();
+    }
+    const ambush = '你刚结束练习。黑衣刺客拔剑直取你的咽喉。';
+    expect(constrainPreCombatNarrative(ambush, '我收起木剑').triggered).toBe(true);
+    expect(inferImmediateCombatEncounterRequest('我收起木剑', ambush, combatState, 2)?.hostileAction?.targetId).toBe('player');
+    expect(inferImmediateCombatEncounterRequest('我拔剑迎战', '山贼提刀向你劈来。', combatState, 3)?.hostileAction?.subjectId).toBe('player');
+  });
 });

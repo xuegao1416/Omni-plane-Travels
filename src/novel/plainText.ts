@@ -111,14 +111,18 @@ export function splitNovelChapters(rawText: string, datasetId = ''): NovelChapte
   if (chapters.length > 0) {
     // Keep text outside recognized headings. Empty directory entries stay in rawText,
     // while prose before chapter one or after a volume heading remains analyzable.
-    const extraRanges = [
+    const extraRanges: Array<{ start: number; end: number; title: string }> = [
       { start: 0, end: headings[0]?.start ?? 0, title: '导入前文' },
-      ...headings.filter(heading => heading.kind === 'volume').map(heading => ({
-        start: heading.bodyStart,
-        end: headings[headings.indexOf(heading) + 1]?.start ?? source.length,
-        title: `${heading.title}·卷前文`,
-      })),
     ];
+    for (let index = 0; index < headings.length; index += 1) {
+      const heading = headings[index];
+      if (heading.kind !== 'volume') continue;
+      extraRanges.push({
+        start: heading.bodyStart,
+        end: headings[index + 1]?.start ?? source.length,
+        title: `${heading.title}·卷前文`,
+      });
+    }
     for (const item of extraRanges) {
       const range = trimRange(source, item.start, item.end);
       if (!range.content || isNoiseOnly(range.content)) continue;
@@ -180,16 +184,18 @@ export function decodeNovelText(bytes: ArrayBuffer | Uint8Array, requested?: Nov
 } {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let encoding = requested;
+  let predecoded: string | undefined;
   if (!encoding) {
     if (data[0] === 0xff && data[1] === 0xfe) encoding = 'utf-16le';
     else if (data[0] === 0xfe && data[1] === 0xff) encoding = 'utf-16be';
     else {
-      try { new TextDecoder('utf-8', { fatal: true }).decode(data); encoding = 'utf-8'; }
+      try { predecoded = new TextDecoder('utf-8', { fatal: true }).decode(data); encoding = 'utf-8'; }
       catch { encoding = 'gb18030'; }
     }
   }
   try {
-    const text = new TextDecoder(encoding, { fatal: true }).decode(data).replace(/^\uFEFF/, '');
+    const raw = predecoded !== undefined ? predecoded : new TextDecoder(encoding, { fatal: true }).decode(data);
+    const text = raw.replace(/^\uFEFF/, '');
     return { text, encoding, preview: text.slice(0, 3000) };
   } catch { throw new Error(`无法按 ${encoding} 解码文本，请在导入预览中切换编码。`); }
 }

@@ -6,30 +6,92 @@ beforeEach(() => {
   useMemoryStore.getState().initMemoryRuntime('checkpoint-test');
 });
 
+function summary(round: number) {
+  return {
+    id: `summary-${round}`, savedAt: round, status: 'success' as const, sourceStartIndex: round, sourceEndIndex: round,
+    applyResult: { otherCharacterCount: 0, playerCount: 1, itemCount: 0 },
+    summaryData: { otherCharacterMemories: [], playerMemories: [{ title: `第${round}轮`, summary: '摘要', keywords: [] }], itemMemories: [] },
+  };
+}
+
 describe('memory checkpoint vector snapshot', () => {
-  test('long history shares unchanged facts and restores an isolated exact turn after reload', () => {
+  test('long history keeps checkpoints small and restores the exact ledgers of a turn after reload', () => {
     const store = useMemoryStore.getState();
     const ids: string[] = [];
     for (let round = 0; round < 30; round++) {
       store.updateSceneAnchor({ locationLabel: `第${round}轮` });
       store.appendSourceEvent({ id: `source-${round}`, round, userText: '继续', assistantText: '正文'.repeat(500), createdAt: round });
+      store.appendSummarySaveRecord(summary(round));
       const checkpoint = store.createCheckpoint(ids)!;
       ids.push(checkpoint.id);
     }
     const history = store.getMemoryRuntime().checkpoints;
     expect(new Set(ids).size).toBe(30);
     expect(history).toHaveLength(30);
-    expect(history[29]!.snapshot!.sourceEvents[0]).toBe(history[0]!.snapshot!.sourceEvents[0]);
-    store.fromJSON(JSON.parse(JSON.stringify(store.toJSON())));
-    const loaded = store.getMemoryRuntime().checkpoints;
-    expect(loaded[29]!.snapshot!.sourceEvents[0]).toBe(loaded[0]!.snapshot!.sourceEvents[0]);
+    // 检查点只记账本位置，不再各存一份原文。
+    expect(history[29]!.snapshot!.sourceEvents).toHaveLength(0);
+    expect(history[29]!.ledger).toMatchObject({ sourceEventCount: 30, lastSourceEventId: 'source-29', summaryCount: 30 });
+    // 每个检查点各存一份原文时约 50 万字符（30 轮 × 平均 15 条 × 1000 字）。
+    const saved = JSON.stringify(store.toJSON());
+    expect(saved.length).toBeLessThan(150_000);
+
+    store.fromJSON(JSON.parse(saved));
     expect(store.restoreCheckpoint(ids[7]!)).toBe(true);
-    expect(store.getMemoryRuntime().sceneAnchor?.locationLabel).toBe('第7轮');
-    expect(store.getMemoryRuntime().sourceEvents).toHaveLength(8);
-    store.getMemoryRuntime().sourceEvents[0]!.assistantText = '恢复后的编辑';
-    expect(loaded[0]!.snapshot!.sourceEvents[0]!.assistantText).toBe('正文'.repeat(500));
-    expect(store.restoreCheckpoint(ids[29]!)).toBe(true);
-    expect(store.getMemoryRuntime().sourceEvents).toHaveLength(30);
+    const restored = store.getMemoryRuntime();
+    expect(restored.sceneAnchor?.locationLabel).toBe('第7轮');
+    expect(restored.sourceEvents.map(event => event.id)).toEqual(Array.from({ length: 8 }, (_, round) => `source-${round}`));
+    expect(restored.summarySaveHistory).toHaveLength(8);
+    expect(restored.lastSummarySave?.id).toBe('summary-7');
+    expect(store.restoreCheckpoint(ids[3]!)).toBe(true);
+    expect(store.getMemoryRuntime().sourceEvents).toHaveLength(4);
+  });
+
+  test('after a rollback the next branch reuses round ids without restoring the discarded branch', () => {
+    const store = useMemoryStore.getState();
+    const ids: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      store.appendSourceEvent({ id: `turn_${round}`, round, userText: '旧分支', assistantText: `旧${round}`, createdAt: round });
+      ids.push(store.createCheckpoint(ids)!.id);
+    }
+    expect(store.restoreCheckpoint(ids[0]!)).toBe(true);
+    store.appendSourceEvent({ id: 'turn_2', round: 2, userText: '新分支', assistantText: '新2', createdAt: 20 });
+    const branch = store.createCheckpoint([ids[0]!])!;
+    store.appendSourceEvent({ id: 'turn_3', round: 3, userText: '新分支', assistantText: '新3', createdAt: 30 });
+    expect(store.restoreCheckpoint(branch.id)).toBe(true);
+    expect(store.getMemoryRuntime().sourceEvents.map(event => event.assistantText)).toEqual(['旧1', '新2']);
+  });
+
+  test('loading converts legacy checkpoints whose ledgers are a prefix and leaves others untouched', () => {
+    const store = useMemoryStore.getState();
+    for (let round = 0; round < 3; round++) {
+      store.appendSourceEvent({ id: `turn_${round}`, round, userText: '继续', assistantText: `正文${round}`, createdAt: round });
+      store.appendSummarySaveRecord(summary(round));
+    }
+    const runtime = structuredClone(store.getMemoryRuntime());
+    const legacySnapshot = (count: number, sceneLabel: string) => ({
+      ...structuredClone(runtime),
+      sceneAnchor: { ...(runtime.sceneAnchor ?? {}), locationLabel: sceneLabel } as typeof runtime.sceneAnchor,
+      sourceEvents: runtime.sourceEvents.slice(0, count),
+      summarySaveHistory: runtime.summarySaveHistory.slice(0, count),
+      checkpoints: [],
+    });
+    const foreign = legacySnapshot(2, '别的分支');
+    foreign.sourceEvents = [{ ...foreign.sourceEvents[0]!, id: 'other-branch' }, foreign.sourceEvents[1]!];
+    const checkpoints = [
+      { id: 'legacy-prefix', createdAt: 1, lastIngestCursor: 1, activeThreadCount: 0, eventCount: 0, entityCount: 0, snapshot: legacySnapshot(2, '旧档第1轮') },
+      { id: 'legacy-foreign', createdAt: 2, lastIngestCursor: 1, activeThreadCount: 0, eventCount: 0, entityCount: 0, snapshot: foreign },
+    ];
+    store.fromJSON({ memoryRuntime: { ...runtime, checkpoints } });
+    const [converted, untouched] = store.getMemoryRuntime().checkpoints;
+    expect(converted!.ledger).toMatchObject({ sourceEventCount: 2, lastSourceEventId: 'turn_1', summaryCount: 2 });
+    expect(converted!.snapshot!.sourceEvents).toHaveLength(0);
+    expect(untouched!.ledger).toBeUndefined();
+    expect(untouched!.snapshot!.sourceEvents).toHaveLength(2);
+
+    expect(store.restoreCheckpoint('legacy-prefix')).toBe(true);
+    expect(store.getMemoryRuntime().sceneAnchor?.locationLabel).toBe('旧档第1轮');
+    expect(store.getMemoryRuntime().sourceEvents.map(event => event.id)).toEqual(['turn_0', 'turn_1']);
+    expect(store.getMemoryRuntime().summarySaveHistory).toHaveLength(2);
   });
 
   test('structured draft commits detach facts while preserving store-owned ledgers', () => {

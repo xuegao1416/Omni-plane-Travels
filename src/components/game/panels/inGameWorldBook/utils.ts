@@ -22,8 +22,8 @@ export function persistWorldToStorage(updatedWorld: WorldDef) {
 }
 
 /** 读取原始 WorldBookEntryDef[]，优先从 worldDef 读取 */
-export function loadDefs(worldId: string): WorldBookEntryDef[] {
-  const world = findWorldDef(worldId);
+export function loadDefs(worldId: string, bound?: WorldDef): WorldBookEntryDef[] {
+  const world = findWorldDef(worldId, bound);
   const defs = world?.worldBookEntries ?? [];
   return JSON.parse(JSON.stringify(defs)); // 深拷贝，避免编辑污染原始数据
 }

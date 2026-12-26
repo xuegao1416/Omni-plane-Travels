@@ -357,7 +357,7 @@ function modernLandmark(kit: Kit, palette: ScenePalette, style: LandmarkStyle, r
       break;
     case 'venue':
       kit.box(0.85, 0.5, 0.6, palette.wall, 0, y, 0);
-      kit.box(0.87, 0.06, 0.62, '#ff5cdc', 0, y + 0.34, 0, 0, true);
+      kit.box(0.87, 0.06, 0.62, '#e4b660', 0, y + 0.34, 0, 0, true);
       kit.box(0.42, 0.18, 0.04, '#ffb84f', 0, y + 0.5, 0.26, 0, true);
       break;
     case 'sports':
@@ -497,8 +497,8 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
       case 'capital': case 'city': case 'town': case 'village': case 'home': {
         const r = kind === 'capital' ? 2.2 : kind === 'city' ? 1.7 : kind === 'town' ? 1.3 : 1;
         kit.sphere(r, ['#2a5a8a', '#3a7a6a', '#6a4a8a', '#8a6a3a'][Math.floor(rand() * 4)]!, 0, y, 0);
-        kit.torus(r * 1.55, 0.04, neon, 0, y, 0, true);
-        if (kind === 'capital') kit.torus(r * 1.85, 0.03, '#ff5cdc', 0, y, 0, true);
+        kit.torus(r * 1.55, 0.028, neon, 0, y, 0, true);
+        if (kind === 'capital') kit.torus(r * 1.85, 0.022, '#e4b660', 0, y, 0, true);
         break;
       }
       case 'station': case 'port': case 'fortress': case 'market':
@@ -510,8 +510,8 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
         break;
       case 'academy':
         kit.sphere(0.9, '#1d3a5a', 0, y, 0);
-        kit.torus(1.4, 0.04, '#8aff6b', 0, y, 0, true);
-        kit.torus(1.4, 0.04, '#8aff6b', 0, y, 0, true, false);
+        kit.torus(1.4, 0.04, '#a99bff', 0, y, 0, true);
+        kit.torus(1.4, 0.04, '#a99bff', 0, y, 0, true, false);
         break;
       case 'ruin':
         for (let index = 0; index < 6; index++) kit.box(0.4 + rand() * 0.6, 0.2 + rand() * 0.3, 0.3 + rand() * 0.4, '#3a3f4a', -0.8 + rand() * 1.6, y - 0.3 + rand() * 0.6, -0.8 + rand() * 1.6, rand() * Math.PI);
@@ -523,17 +523,17 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
         break;
       case 'landmark':
         kit.cylinder(0.12, 2.4, hull, 0, y - 1.2, 0, 6, false, 0.02);
-        kit.crystal(0.22, 0.8, '#e6ff4f', 0, y + 1.1, 0);
+        kit.crystal(0.22, 0.8, '#f4dc9c', 0, y + 1.1, 0);
         break;
       case 'camp':
         for (let index = 0; index < 4; index++) kit.box(0.5, 0.25, 0.25, hull, -0.4 + rand() * 0.8, y - 0.2 + rand() * 0.4, -0.4 + rand() * 0.8, rand() * Math.PI);
-        kit.torus(0.8, 0.03, '#4fffc4', 0, y, 0, true);
+        kit.torus(0.8, 0.03, '#86e0bf', 0, y, 0, true);
         break;
       case 'wild':
       default:
-        kit.torus(1.2, 0.08, '#ff4f6b', 0, y, 0, true);
-        kit.torus(0.8, 0.05, '#ff4fd8', 0, y, 0, true, false);
-        kit.sphere(0.3, '#ff4f6b', 0, y, 0, true);
+        kit.torus(1.2, 0.08, '#e8495c', 0, y, 0, true);
+        kit.torus(0.8, 0.05, '#c86bd8', 0, y, 0, true, false);
+        kit.sphere(0.3, '#e8495c', 0, y, 0, true);
         break;
     }
     return;
@@ -549,7 +549,7 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
         kit.box(0.2, h, 0.2, hull, x, y, z);
-        kit.box(0.21, 0.04, 0.21, rand() > 0.5 ? neon : '#ff5cdc', x, y + h, z, 0, true);
+        kit.box(0.21, 0.04, 0.21, rand() > 0.5 ? neon : '#e4b660', x, y + h, z, 0, true);
       }
       kit.dome(0.5, '#123250', 0, y, 0);
       break;
@@ -561,7 +561,7 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
       break;
     case 'academy': case 'temple':
       kit.dome(0.7, '#123250', 0, y, 0);
-      kit.torus(0.72, 0.03, '#8aff6b', 0, y + 0.02, 0, true);
+      kit.torus(0.72, 0.03, '#a99bff', 0, y + 0.02, 0, true);
       break;
     case 'fortress':
       kit.box(1, 0.6, 1, hull, 0, y, 0);
@@ -573,10 +573,10 @@ function scifiStructures(kit: Kit, palette: ScenePalette, kind: MapLocationKind,
       break;
     case 'landmark':
       kit.cylinder(0.14, 3, hull, 0, y, 0, 6, false, 0.02);
-      kit.crystal(0.2, 0.6, '#e6ff4f', 0, y + 3, 0);
+      kit.crystal(0.2, 0.6, '#f4dc9c', 0, y + 3, 0);
       break;
     default:
-      kit.crystal(0.24, 1, '#ff4f6b', 0, y, 0);
+      kit.crystal(0.24, 1, '#e8495c', 0, y, 0);
       kit.rock(0.3, '#2a2f3a', 0.3, y + 0.05, 0.1, rand);
       break;
   }

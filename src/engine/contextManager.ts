@@ -13,8 +13,11 @@ export function getMessageContent(msg: ChatMessage): string {
   return msg.rawText || '';
 }
 
-/** 核心函数：清理消息上下文用于发送给AI */
-export function sanitizeForContext(messages: ChatMessage[], currentRound: number): Message[] {
+interface ContextEntry extends Message {
+  round: number;
+}
+
+function buildContextEntries(messages: ChatMessage[], currentRound: number): ContextEntry[] {
   const MAX_HISTORY = 20;
   const SUMMARY_DEPTH_THRESHOLD = 10;
   // 内置 API 正则始终执行 + 预设正则叠加
@@ -48,6 +51,21 @@ export function sanitizeForContext(messages: ChatMessage[], currentRound: number
     // 清理多余空行
     content = content.replace(/\n{3,}/g, '\n\n').trim();
 
-    return { role: m.role, content };
+    return { role: m.role, content, round: m.round };
   }).filter(m => m.content.length > 0);
+}
+
+/** 核心函数：清理消息上下文用于发送给AI */
+export function sanitizeForContext(messages: ChatMessage[], currentRound: number): Message[] {
+  return buildContextEntries(messages, currentRound).map(({ role, content }) => ({ role, content }));
+}
+
+/**
+ * 本轮正文请求里以原文形式出现的轮次（以非空的 AI 正文为准，与 sanitizeForContext 的选取规则一致）。
+ * 记忆召回用它跳过与原文重复的逐轮摘要，把名额留给原文窗口之外的旧剧情。
+ */
+export function getContextWindowRounds(messages: ChatMessage[], currentRound: number): number[] {
+  return [...new Set(buildContextEntries(messages, currentRound)
+    .filter(entry => entry.role === 'assistant' && Number.isFinite(entry.round))
+    .map(entry => entry.round))].sort((a, b) => a - b);
 }

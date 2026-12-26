@@ -91,6 +91,26 @@ export interface NarrativeStyleDef {
   contentWarnings?: string[];    // ['暴力描写', '心理恐怖']
 }
 
+/** 可选开局时间线 / 纪元定义（多时间线世界通用，联动纪年、地图界域、旗标、状态轴与导演阶段） */
+export interface WorldTimelineDef {
+  id: string;
+  name: string;
+  eraLabel: string;
+  subtitle: string;
+  description: string;
+  highlights?: string[];
+  accentColor?: string;
+  clockOverride?: Partial<WorldClockConfig>;
+  initialWeather?: string;
+  mapRealmId?: string;
+  startLocationId?: string;
+  initialFlags?: Record<string, boolean | number | string>;
+  worldState?: Record<string, Record<string, string>>;
+  directorStageId?: string;
+  aiContext?: string;
+  recommended?: boolean;
+}
+
 // ═══════════════════════════════════════════════════════════════
 //  嵌入式世界书条目 —— 唯一真相源
 // ═══════════════════════════════════════════════════════════════
@@ -174,6 +194,9 @@ export interface WorldBookEntryMeta {
   narrativeStyle?: NarrativeStyleDef;
 }
 
+export type WorldBookPosition = 'before_char' | 'after_char' | 'an_top' | 'an_bottom' | 'at_depth' | 'em_top' | 'em_bottom';
+export type WorldBookRole = 'system' | 'user' | 'assistant';
+
 /** 世界书条目（直接嵌入 WorldDef，可注入到 system prompt） */
 export interface WorldBookEntryDef {
   novelProvenance?: {
@@ -186,16 +209,17 @@ export interface WorldBookEntryDef {
     reviewStatus?: 'updated' | 'manual_conflict' | 'missing_from_regeneration';
   };
   uid: number;
-  key: string[];                 // 触发关键词（空数组时：constant=true 常驻注入；constant=false 不注入）
+  key: string[];                 // 触发关键词，向量命中也可以满足主词条件
   keysecondary?: string[];
   exclude_key?: string[];        // 排除关键词（命中即否决）
   comment: string;               // 条目标题
   content: string;               // 详细内容（注入到 prompt）
-  constant: boolean;             // true = 始终注入（对齐 SillyTavern：无视关键词），false = 关键词触发
+  constant: boolean;             // 常驻跳过主词和次级词检查，仍受预算、时序等限制
+  selective?: boolean;           // 显式 false 时停用次级词门控
   selectiveLogic?: number;       // 0=AND_ANY, 1=NOT_ALL, 2=NOT_ANY, 3=AND_ALL
   order: number;                 // 注入顺序
-  /** 注入位置：before_char = 角色定义前；after_char = 角色定义后；at_depth = 注入聊天历史指定深度（需配合 depth） */
-  position?: 'before_char' | 'after_char' | 'at_depth';
+  position?: WorldBookPosition;
+  role?: WorldBookRole;
   /** at_depth 专用：插入到"倒数第 depth 条消息之前"（0 = 消息末尾，1~N = 越大越早） */
   depth?: number;
   probability?: number;          // 触发概率 (0-100)
@@ -205,8 +229,14 @@ export interface WorldBookEntryDef {
   caseSensitive?: boolean;       // 大小写敏感
   matchWholeWords?: boolean;     // 全词匹配
   useProbability?: boolean;      // 是否启用概率
-  excludeRecursion?: boolean;    // 排除递归
-  preventRecursion?: boolean;    // 阻止递归
+  excludeRecursion?: boolean;    // 不被其他条目唤起
+  preventRecursion?: boolean;    // 本条正文不唤起其他条目
+  delayUntilRecursion?: boolean | number; // 只在递归时触发，可指定递归层级
+  ignoreBudget?: boolean;
+  sticky?: number;               // 含首次激活的持续轮数
+  cooldown?: number;             // 持续结束后的冷却轮数
+  delay?: number;                // 跳过开局前 N 轮
+  vectorized?: boolean;
   group?: string;                // 分组名（同组互斥）
   useGroupScoring?: boolean;     // 使用分组评分
   groupWeight?: number;          // 分组权重
@@ -277,6 +307,13 @@ export interface WorldDef {
   // ─── 叙事内容（唯一真相源） ───
   /** 嵌入式世界书条目 —— 所有叙事内容都在这里 */
   worldBookEntries?: WorldBookEntryDef[];
+  /** 独立导入书的原始上限，本机扫描设置可覆盖。 */
+  worldBookBudget?: import('../worldbook/budget').WorldBookBudget;
+  /** 可向正文公开的事件结果。只有同名 flags 值严格为 true 时才显示。 */
+  narrativeFlags?: Partial<Record<string, string>>;
+
+  /** 可选开局时间线 / 纪元列表（创角「前尘编年」前展示，自动联动纪年、地图界域、旗标、状态轴与导演起点） */
+  timelines?: WorldTimelineDef[];
 
   // ─── 模块系统 ───
   /** 世界启用的模块列表 */

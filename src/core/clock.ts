@@ -10,7 +10,7 @@ export function advanceStateClock(state: GameState, world: WorldDef | undefined,
   const delta = Math.max(0, Math.trunc(minutes));
   const time = state.世界?.时间系统;
   if (!time || delta <= 0) return 0;
-  const config = getTimeSystemFromWorld(world);
+  const config = getTimeSystemFromWorld(world, state.世界?.当前时间线?.id);
   const current = normalizeWorldClockState(time.时钟 ?? { schemaVersion: 1, elapsedMinutes: 0 }, config);
   const next = writeWorldClock(current, config, { deltaMinutes: delta, source: 'manual', reason });
   time.时钟 = next;

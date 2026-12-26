@@ -377,6 +377,19 @@ export interface NarrativeMutation {
   lastIngestCursor: number;
 }
 
+/**
+ * 检查点对只增不改的账本（原文账本、摘要历史）只记位置，不再各存一份完整副本。
+ * 回滚时从当前账本截取到记录的位置；没有 ledger 的旧检查点仍按快照里的完整数组恢复。
+ */
+export interface NarrativeCheckpointLedger {
+  sourceEventCount: number;
+  lastSourceEventId: string | null;
+  lastSourceEventRound: number | null;
+  summaryCount: number;
+  lastSummaryKey: string | null;
+  lastSummarySavedAt: number | null;
+}
+
 export interface NarrativeCheckpoint {
   id: string;
   createdAt: number;
@@ -385,6 +398,7 @@ export interface NarrativeCheckpoint {
   eventCount: number;
   entityCount: number;
   snapshot?: NarrativeMemoryRuntime;
+  ledger?: NarrativeCheckpointLedger;
   /** 向量记忆独立于 memoryRuntime，checkpoint 需要一起保存；旧 checkpoint 可能没有此字段。 */
   vectorMemory?: VectorMemoryItem[];
 }

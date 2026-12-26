@@ -130,9 +130,10 @@ export interface LearnedPerformance {
 
 const PERF_KEY = 'omni.dawn.perf';
 
-export function recallPerformance(gpu: string): LearnedPerformance | null {
+/** `key` separates scenes with different costs (the night scene keeps its own record). */
+export function recallPerformance(gpu: string, key = PERF_KEY): LearnedPerformance | null {
   try {
-    const value = JSON.parse(sessionStorage.getItem(PERF_KEY) ?? 'null') as (LearnedPerformance & { gpu: string }) | null;
+    const value = JSON.parse(sessionStorage.getItem(key) ?? 'null') as (LearnedPerformance & { gpu: string }) | null;
     if (!value || value.gpu !== gpu || ![0, 1, 2, 3].includes(value.tier)) return null;
     return { tier: value.tier, still: value.still === true };
   } catch {
@@ -140,8 +141,8 @@ export function recallPerformance(gpu: string): LearnedPerformance | null {
   }
 }
 
-export function rememberPerformance(gpu: string, learned: LearnedPerformance) {
+export function rememberPerformance(gpu: string, learned: LearnedPerformance, key = PERF_KEY) {
   try {
-    sessionStorage.setItem(PERF_KEY, JSON.stringify({ gpu, ...learned }));
+    sessionStorage.setItem(key, JSON.stringify({ gpu, ...learned }));
   } catch { /* storage unavailable: the next visit learns again */ }
 }

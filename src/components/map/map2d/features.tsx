@@ -131,12 +131,12 @@ export const FeatureShapes = memo(function FeatureShapes({ id, theme, config }: 
   if (theme === 'scifi') {
     return (
       <g className="map2d-features map2d-features--scifi">
-        {data.waters.map((water, index) => <path key={`w${index}`} d={water.d} fill="rgba(20, 90, 140, .35)" stroke="rgba(62, 232, 255, .45)" strokeWidth={0.6} />)}
-        {data.rivers.map(river => <path key={river.id} id={`${id}-${river.id}`} d={river.d} fill="none" stroke="rgba(62, 232, 255, .55)" strokeWidth={Math.max(0.8, river.width * 0.5)} strokeLinecap="round" />)}
-        {data.buildings.map((building, index) => <path key={`b${index}`} d={building.d} fill="rgba(16, 40, 70, .75)" stroke="rgba(62, 232, 255, .5)" strokeWidth={0.4} />)}
-        {data.roads.map(road => <path key={road.id} id={`${id}-${road.id}`} d={road.d} fill="none" stroke="rgba(127, 216, 255, .45)" strokeWidth={Math.max(0.5, road.width * 0.35)} strokeLinecap="round" />)}
-        {data.rails.map(rail => <path key={rail.id} id={`${id}-${rail.id}`} d={rail.d} fill="none" stroke={rail.color ?? 'rgba(230, 255, 79, .6)'} strokeWidth={0.9} strokeDasharray="3 3" />)}
-        {data.borders.map(border => <path key={border.id} id={`${id}-${border.id}`} d={border.d} fill="none" stroke="rgba(255, 92, 220, .7)" strokeWidth={1} strokeDasharray="6 4" />)}
+        {data.waters.map((water, index) => <path key={`w${index}`} d={water.d} fill="rgba(20, 90, 140, .35)" stroke="rgba(127, 212, 220, .45)" strokeWidth={0.6} />)}
+        {data.rivers.map(river => <path key={river.id} id={`${id}-${river.id}`} d={river.d} fill="none" stroke="rgba(127, 212, 220, .55)" strokeWidth={Math.max(0.8, river.width * 0.5)} strokeLinecap="round" />)}
+        {data.buildings.map((building, index) => <path key={`b${index}`} d={building.d} fill="rgba(16, 40, 70, .75)" stroke="rgba(127, 212, 220, .5)" strokeWidth={0.4} />)}
+        {data.roads.map(road => <path key={road.id} id={`${id}-${road.id}`} d={road.d} fill="none" stroke="rgba(163, 212, 222, .45)" strokeWidth={Math.max(0.5, road.width * 0.35)} strokeLinecap="round" />)}
+        {data.rails.map(rail => <path key={rail.id} id={`${id}-${rail.id}`} d={rail.d} fill="none" stroke={rail.color ?? 'rgba(244, 220, 156, .6)'} strokeWidth={0.9} strokeDasharray="3 3" />)}
+        {data.borders.map(border => <path key={border.id} id={`${id}-${border.id}`} d={border.d} fill="none" stroke="rgba(228, 182, 96, .7)" strokeWidth={1} strokeDasharray="6 4" />)}
       </g>
     );
   }

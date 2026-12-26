@@ -678,6 +678,8 @@ export interface CombatActionDefinition {
   cooldownRounds?: number;
   scaling?: CombatScalingDefinition[];
   appliesStatus?: CombatStatusDefinition;
+  /** 从目标身上解除一种正在造成持续伤害的状态。 */
+  cleansesDamageOverTime?: boolean;
 }
 
 export interface CombatEnemyDefinition {

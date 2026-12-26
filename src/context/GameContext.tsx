@@ -9,6 +9,7 @@ import { useConfigStore } from '../stores/configStore';
 import { useMemoryStore } from '../memory/memoryStore';
 import { getEngineState } from '../simulation/SimulationApi';
 import { STORAGE_KEYS } from '../config/storageKeys';
+import { worldSnapshotForSave } from '../data/worldLoader';
 
 /** 规范化 PlayerProfile 的可选字段与默认值。 */
 function withProfileDefaults(raw: Partial<PlayerProfile> | null | undefined): PlayerProfile | null {
@@ -141,12 +142,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       const existingMeta = useSaveStore.getState().savesMeta.find(meta => meta.id === saveId);
       const lifecycle = existingMeta?.lifecycle === 'ended' || playerDiedInInferno ? 'ended' as const : 'active' as const;
 
-      // 自建世界：带上完整世界定义（确保导出可移植）
-      let customWorld: Record<string, unknown> | undefined;
-      try {
-        const customs: Record<string, unknown>[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.CUSTOM_WORLDS) || '[]');
-        customWorld = customs.find((w: any) => w?.id === s.selectedWorld) || undefined;
-      } catch { /* ignore */ }
+      const customWorld = worldSnapshotForSave(s.selectedWorld, eng.variableManager.getBoundWorld());
 
       return {
         id: saveId,

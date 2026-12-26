@@ -6,7 +6,7 @@ import type { WorldDef } from '../../data/worlds-schema';
 import {
   MAP_LOCATION_KINDS, MAP_ROUTE_KINDS, MAP_SERVICES, MAP_TERRAINS,
   type MapEffect, type MapFeature, type MapFeatureKind, type MapLandform, type MapLocation, type MapLocationKind, type MapLocationLinks,
-  type MapModuleSchema, type MapRegion, type MapRoute, type MapRouteKind, type MapScale, type MapTerrain, type MapTheme, type MapThemeSetting,
+  type MapModuleSchema, type MapRealmSchema, type MapRealmUnlockRule, type MapRegion, type MapRoute, type MapRouteKind, type MapScale, type MapTerrain, type MapTheme, type MapThemeSetting,
   type MapTravelSettings,
 } from './types';
 
@@ -226,6 +226,14 @@ function normalizeLocation(raw: Rec, taken: Set<string>, width: number, height: 
   const links = normalizeLinks(raw.links);
   if (links) location.links = links;
   if (raw.origin === 'story') location.origin = 'story';
+  const parentId = text(raw.parentId, 48);
+  if (parentId && parentId !== location.id) location.parentId = parentId;
+  const relativeDirection = text(raw.relativeDirection, 24);
+  if (relativeDirection) location.relativeDirection = relativeDirection;
+  const relativeMinutes = num(raw.relativeMinutes, 0);
+  if (relativeMinutes > 0) location.relativeMinutes = Math.round(clamp(relativeMinutes, 1, 1440));
+  const realmId = text(raw.realmId, 48);
+  if (realmId) location.realmId = realmId;
   return location;
 }
 
@@ -351,22 +359,128 @@ export function nearestRegion(regions: readonly MapRegion[], x: number, y: numbe
   return best ?? regions[0];
 }
 
+function normalizeRealmUnlock(value: unknown): MapRealmUnlockRule | undefined {
+  const raw = rec(value);
+  if (!raw) return undefined;
+  const unlock: MapRealmUnlockRule = {};
+  const minTier = num(raw.minTier, -1);
+  if (minTier >= 0) unlock.minTier = Math.trunc(minTier);
+  const flags = strings(raw.flags, 12);
+  if (flags.length) unlock.flags = flags;
+  const directorStages = strings(raw.directorStages, 16);
+  if (directorStages.length) unlock.directorStages = directorStages;
+  return Object.keys(unlock).length ? unlock : undefined;
+}
+
+function normalizeRealms(
+  rawRealms: unknown,
+  fallback: { width: number; height: number; landform: MapLandform; theme: MapThemeSetting; scale: MapScale; metersPerUnit?: number },
+): { realms: MapRealmSchema[]; allByKey: Map<string, MapLocation> } | undefined {
+  const items = list(rawRealms);
+  if (!items.length) return undefined;
+  const realmIds = new Set<string>();
+  const globalRegionIds = new Set<string>();
+  const globalLocationIds = new Set<string>();
+  const globalRouteIds = new Set<string>();
+  const allByKey = new Map<string, MapLocation>();
+  const realms: MapRealmSchema[] = [];
+
+  for (let index = 0; index < items.length; index += 1) {
+    const raw = rec(items[index]);
+    const name = text(raw?.name, 40);
+    if (!raw || !name) continue;
+    const id = claimId(raw.id, 'realm', realmIds);
+    const width = Math.round(clamp(num(raw.width, fallback.width), 200, 4000));
+    const height = Math.round(clamp(num(raw.height, fallback.height), 200, 4000));
+    const landform = oneOf(raw.landform, LANDFORMS, fallback.landform);
+    const regions = list(raw.regions).flatMap((item, regionIndex) => {
+      const region = rec(item) ? normalizeRegion(item as Rec, regionIndex, globalRegionIds, width, height) : null;
+      return region ? [region] : [];
+    }).slice(0, 40);
+    const locations = list(raw.locations).flatMap(item => {
+      const loc = rec(item) ? normalizeLocation(item as Rec, globalLocationIds, width, height, regions) : null;
+      return loc ? [{ ...loc, realmId: id }] : [];
+    }).slice(0, 160);
+    if (!locations.length) continue;
+    const byKey = new Map<string, MapLocation>();
+    for (const loc of locations) {
+      byKey.set(loc.id, loc);
+      if (!byKey.has(loc.name)) byKey.set(loc.name, loc);
+      allByKey.set(loc.id, loc);
+      if (!allByKey.has(loc.name)) allByKey.set(loc.name, loc);
+    }
+    const pairs = new Set<string>();
+    const routes = list(raw.routes).flatMap(item => {
+      const route = rec(item) ? normalizeRoute(item as Rec, globalRouteIds, byKey, landform, width, height) : null;
+      if (!route) return [];
+      const pair = [route.from, route.to].sort().join('|') + `|${route.kind}`;
+      if (pairs.has(pair)) return [];
+      pairs.add(pair);
+      return [route];
+    }).slice(0, 400);
+    const features = list(raw.features).flatMap(item => {
+      const feature = rec(item) ? normalizeFeature(item as Rec, width, height) : null;
+      return feature ? [feature] : [];
+    }).slice(0, MAX_FEATURES);
+    const startKey = text(raw.startLocationId, 48);
+    const startLoc = byKey.get(startKey) ?? locations.find(loc => loc.kind === 'capital') ?? locations[0];
+    const realm: MapRealmSchema = {
+      id,
+      name,
+      theme: oneOf(raw.theme, THEMES, fallback.theme),
+      landform,
+      scale: oneOf(raw.scale, SCALES, fallback.scale),
+      seed: Math.trunc(Math.abs(num(raw.seed, hashString(`${id}:${name}`)))) % 2147483647,
+      width,
+      height,
+      regions,
+      locations,
+      routes,
+    };
+    const title = text(raw.title, 40);
+    if (title) realm.title = title;
+    const description = text(raw.description, 400);
+    if (description) realm.description = description;
+    const mpu = num(raw.metersPerUnit, 0);
+    if (mpu > 0) realm.metersPerUnit = Math.round(clamp(mpu, 0.1, 100000) * 100) / 100;
+    else if (fallback.metersPerUnit) realm.metersPerUnit = fallback.metersPerUnit;
+    if (startLoc) realm.startLocationId = startLoc.id;
+    if (features.length) realm.features = features;
+    const unlock = normalizeRealmUnlock(raw.unlock);
+    if (unlock) realm.unlock = unlock;
+    realms.push(realm);
+  }
+  return realms.length ? { realms, allByKey } : undefined;
+}
+
 /** 把任意输入（世界定义、AI 输出、编辑器草稿）整理成可用的地图。 */
 export function normalizeMapConfig(input: unknown): MapModuleSchema {
   const raw = rec(input) ?? {};
   const width = Math.round(clamp(num(raw.width, DEFAULT_MAP_WIDTH), 200, 4000));
   const height = Math.round(clamp(num(raw.height, DEFAULT_MAP_HEIGHT), 200, 4000));
   const landform = oneOf(raw.landform, LANDFORMS, 'continent');
+  const theme = oneOf(raw.theme, THEMES, 'auto');
+  const scale = oneOf(raw.scale, SCALES, 'world');
+  const metersPerUnitRaw = num(raw.metersPerUnit, 0);
+  const metersPerUnit = metersPerUnitRaw > 0 ? Math.round(clamp(metersPerUnitRaw, 0.1, 100000) * 100) / 100 : undefined;
+
+  const normalizedRealms = normalizeRealms(raw.realms, { width, height, landform, theme, scale, metersPerUnit });
+  const firstRealm = normalizedRealms?.realms[0];
+
   const regionIds = new Set<string>();
-  const regions = list(raw.regions).flatMap((item, index) => {
-    const region = rec(item) ? normalizeRegion(item as Rec, index, regionIds, width, height) : null;
-    return region ? [region] : [];
-  }).slice(0, 40);
+  const regions = list(raw.regions).length > 0
+    ? list(raw.regions).flatMap((item, index) => {
+        const region = rec(item) ? normalizeRegion(item as Rec, index, regionIds, width, height) : null;
+        return region ? [region] : [];
+      }).slice(0, 40)
+    : (firstRealm?.regions ?? []);
   const locationIds = new Set<string>();
-  const locations = list(raw.locations).flatMap(item => {
-    const location = rec(item) ? normalizeLocation(item as Rec, locationIds, width, height, regions) : null;
-    return location ? [location] : [];
-  }).slice(0, 160);
+  const locations = list(raw.locations).length > 0
+    ? list(raw.locations).flatMap(item => {
+        const location = rec(item) ? normalizeLocation(item as Rec, locationIds, width, height, regions) : null;
+        return location ? [location] : [];
+      }).slice(0, 160)
+    : (firstRealm?.locations ?? []);
   // 路线端点既接受 id 也接受地名（AI 常写地名）。
   const byKey = new Map<string, MapLocation>();
   for (const location of locations) {
@@ -375,25 +489,28 @@ export function normalizeMapConfig(input: unknown): MapModuleSchema {
   }
   const routeIds = new Set<string>();
   const pairs = new Set<string>();
-  const routes = list(raw.routes).flatMap(item => {
-    const route = rec(item) ? normalizeRoute(item as Rec, routeIds, byKey, landform, width, height) : null;
-    if (!route) return [];
-    const pair = [route.from, route.to].sort().join('|') + `|${route.kind}`;
-    if (pairs.has(pair)) return [];
-    pairs.add(pair);
-    return [route];
-  }).slice(0, 400);
+  const routes = list(raw.routes).length > 0
+    ? list(raw.routes).flatMap(item => {
+        const route = rec(item) ? normalizeRoute(item as Rec, routeIds, byKey, landform, width, height) : null;
+        if (!route) return [];
+        const pair = [route.from, route.to].sort().join('|') + `|${route.kind}`;
+        if (pairs.has(pair)) return [];
+        pairs.add(pair);
+        return [route];
+      }).slice(0, 400)
+    : (firstRealm?.routes ?? []);
   const start = text(raw.startLocationId, 48);
   const startLocation = byKey.get(start)
+    ?? (firstRealm?.startLocationId ? byKey.get(firstRealm.startLocationId) : undefined)
     ?? locations.find(item => item.kind === 'capital')
     ?? locations.find(item => item.kind === 'city' || item.kind === 'town')
     ?? locations[0];
   const config: MapModuleSchema = {
     version: 1,
-    theme: oneOf(raw.theme, THEMES, 'auto'),
+    theme,
     landform,
-    scale: oneOf(raw.scale, SCALES, 'world'),
-    seed: Math.trunc(Math.abs(num(raw.seed, hashString(JSON.stringify(locations.map(item => item.name)))))) % 2147483647,
+    scale,
+    seed: Math.trunc(Math.abs(num(raw.seed, firstRealm?.seed ?? hashString(JSON.stringify(locations.map(item => item.name)))))) % 2147483647,
     width,
     height,
     fog: raw.fog !== false,
@@ -406,13 +523,28 @@ export function normalizeMapConfig(input: unknown): MapModuleSchema {
   if (startLocation) config.startLocationId = startLocation.id;
   const travel = normalizeTravel(raw.travel);
   if (travel) config.travel = travel;
-  const features = list(raw.features).flatMap(item => {
-    const feature = rec(item) ? normalizeFeature(item as Rec, width, height) : null;
-    return feature ? [feature] : [];
-  }).slice(0, MAX_FEATURES);
+  const features = list(raw.features).length > 0
+    ? list(raw.features).flatMap(item => {
+        const feature = rec(item) ? normalizeFeature(item as Rec, width, height) : null;
+        return feature ? [feature] : [];
+      }).slice(0, MAX_FEATURES)
+    : (firstRealm?.features ?? []);
   if (features.length) config.features = features;
-  const metersPerUnit = num(raw.metersPerUnit, 0);
-  if (metersPerUnit > 0) config.metersPerUnit = Math.round(clamp(metersPerUnit, 0.1, 100000) * 100) / 100;
+  if (metersPerUnit !== undefined) config.metersPerUnit = metersPerUnit;
+  if (normalizedRealms?.realms.length) {
+    config.realms = normalizedRealms.realms;
+    const portalIds = new Set<string>();
+    const portalPairs = new Set<string>();
+    const realmPortals = list(raw.realmPortals).flatMap(item => {
+      const route = rec(item) ? normalizeRoute(item as Rec, portalIds, normalizedRealms.allByKey, landform, width, height) : null;
+      if (!route) return [];
+      const pair = [route.from, route.to].sort().join('|') + `|${route.kind}`;
+      if (portalPairs.has(pair)) return [];
+      portalPairs.add(pair);
+      return [route];
+    }).slice(0, 64);
+    if (realmPortals.length) config.realmPortals = realmPortals;
+  }
   return config;
 }
 

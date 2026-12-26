@@ -1,10 +1,16 @@
 import type { WorldDef } from '../../data/worlds-schema';
+import type { ProfessionModuleSchema } from '../../modules/schema';
 import type { V3FeatureFlags } from '../protocols';
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+/** 独立天赋包没有职业树，也需要创角选择、存档初始化和上下文。 */
+export function hasProfessionContent(config?: ProfessionModuleSchema): config is ProfessionModuleSchema {
+  return Boolean(config?.professions?.length || config?.innateTalents?.length);
 }
 
 /** Profession UI/context is available only when the world module and v3 flag both allow it. */

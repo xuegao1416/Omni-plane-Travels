@@ -9,8 +9,6 @@ describe('workshop and local asset catalog', () => {
       'gameplay_module',
       'event_pack',
       'workflow_pack',
-      'adventure_pack',
-      'visual_theme',
     ]);
     expect(LOCAL_ONLY_ASSET_TYPES).toEqual(['character_preset', 'history_preset']);
     expect(LOCAL_ASSET_TYPES).toEqual([...PUBLIC_WORKSHOP_TYPES, ...LOCAL_ONLY_ASSET_TYPES]);

@@ -39,6 +39,48 @@ import type { QualitySettings } from './quality';
  *   ACES tone map, grade, mist vignette, grain → screen.
  */
 
+/** How a scene's frame differs from the dawn rotunda's; every field defaults to the dawn look. */
+export interface PipelineStyle {
+  /** GLSL `float density(vec3 p)` of the volumetric march (may read tNoise, uTime, uDensity). */
+  density?: string;
+  /** Unshadowed aerial haze on geometry beyond the marched range. */
+  farHaze?: boolean;
+  /** Bloom soft knee in HDR units: [starts, full]. */
+  knee?: readonly [number, number];
+  /** Strength of the edge blend toward the mist colour. */
+  vignette?: number;
+  /** Zero NaN pixels before bloom or the volume history can spread them. */
+  guard?: boolean;
+}
+
+// NaN is found from its bits, which no compiler folds away; the boolean mix() is a select.
+const GUARD = /* glsl */ `
+vec3 finite(vec3 c) {
+  bvec3 nan = greaterThan(floatBitsToUint(c) & uvec3(0x7fffffffu), uvec3(0x7f800000u));
+  return clamp(mix(c, vec3(0.), nan), 0., 32768.);
+}
+`;
+const PASS_THROUGH = /* glsl */ `vec3 finite(vec3 c) { return c; }`;
+
+const DAWN_DENSITY = /* glsl */ `float density(vec3 p) {
+  float h = max(p.y, 0.);
+  float r = length(p.xz);
+  // Incense dust hangs thickest up in the drum and dome, where the window beams cross;
+  // eye level stays clear enough to see across the hall; a thin mist pools on the floor.
+  // Outside the colonnade only a faint aerial haze, so the sky stays blue.
+  float inside = 1. - smoothstep(12.6, 15.5, r);
+  float upper = smoothstep(5., 14., h) * smoothstep(33., 25., h);
+  float mist = exp(-h * 1.5);
+  vec3 q = p * .03 + vec3(uTime * .012, -uTime * .003, uTime * .007);
+  float n = texture(tNoise, q).r;
+  float n2 = texture(tNoise, p * .085 + vec3(-uTime * .02, uTime * .011, 0.)).g;
+  float dust = (.45 + 1.3 * smoothstep(.32, .74, n)) * (.7 + .55 * n2);
+  float interior = (.14 + upper * 2.3) * dust + mist * 1.1 * (.5 + .9 * n2);
+  float exterior = .035 + mist * .4 * n2;
+  return uDensity * mix(exterior, interior, inside);
+}
+`;
+
 const QUAD_VERT = /* glsl */ `
 in vec3 position;
 out vec2 vUv;
@@ -67,7 +109,7 @@ void main() {
 }
 `;
 
-const VOLUME_FRAG = /* glsl */ `
+const volumeFrag = ({ density = DAWN_DENSITY, farHaze = true, guard = false }: PipelineStyle) => /* glsl */ `
 precision highp float;
 precision highp sampler2DShadow;
 precision highp sampler3D;
@@ -96,24 +138,8 @@ uniform float uFrame;
 uniform float uHistoryMix;
 ${NOISE_2D}
 ${PHASE}
-float density(vec3 p) {
-  float h = max(p.y, 0.);
-  float r = length(p.xz);
-  // Incense dust hangs thickest up in the drum and dome, where the window beams cross;
-  // eye level stays clear enough to see across the hall; a thin mist pools on the floor.
-  // Outside the colonnade only a faint aerial haze, so the sky stays blue.
-  float inside = 1. - smoothstep(12.6, 15.5, r);
-  float upper = smoothstep(5., 14., h) * smoothstep(33., 25., h);
-  float mist = exp(-h * 1.5);
-  vec3 q = p * .03 + vec3(uTime * .012, -uTime * .003, uTime * .007);
-  float n = texture(tNoise, q).r;
-  float n2 = texture(tNoise, p * .085 + vec3(-uTime * .02, uTime * .011, 0.)).g;
-  float dust = (.45 + 1.3 * smoothstep(.32, .74, n)) * (.7 + .55 * n2);
-  float interior = (.14 + upper * 2.3) * dust + mist * 1.1 * (.5 + .9 * n2);
-  float exterior = .035 + mist * .4 * n2;
-  return uDensity * mix(exterior, interior, inside);
-}
-void main() {
+${guard ? GUARD : PASS_THROUGH}
+${density}void main() {
   float depth = texture(tDepth, vUv).r;
   vec4 ndc = vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
   vec4 vp = uInvProj * ndc;
@@ -155,7 +181,7 @@ void main() {
   }
   // Beyond the marched range: unshadowed aerial haze for far geometry. The sky
   // shader already carries its own horizon haze, so sky pixels get none.
-  float rest = depth >= .99999 ? 0. : clamp(dist, uMaxDist, 420.) - uMaxDist;
+  float rest = ${farHaze ? 'depth >= .99999 ? 0. : clamp(dist, uMaxDist, 420.) - uMaxDist' : '0.'};
   if (rest > 0.) {
     float sigFar = uDensity * .04;
     float tr = exp(-sigFar * rest);
@@ -170,12 +196,13 @@ void main() {
   vec2 puv = pc.xy / pc.w * .5 + .5;
   float valid = step(0., puv.x) * step(puv.x, 1.) * step(0., puv.y) * step(puv.y, 1.);
   vec4 hist = texture(tHistory, puv);
+  hist = vec4(finite(hist.rgb), finite(hist.aaa).r);
   float k = mix(1., uHistoryMix, valid);
   outColor = mix(hist, cur, k);
 }
 `;
 
-const COMBINE_FRAG = /* glsl */ `
+const combineFrag = ({ guard = false }: PipelineStyle) => /* glsl */ `
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
@@ -186,6 +213,7 @@ uniform vec4 uHaze; // x,y = fire top in uv, z = width, w = height
 uniform float uHazeOn;
 uniform float uView;
 ${NOISE_2D}
+${guard ? GUARD : PASS_THROUGH}
 void main() {
   vec2 uv = vUv;
   if (uHazeOn > .5) {
@@ -198,40 +226,43 @@ void main() {
   vec4 v = texture(tVolume, vUv);
   if (uView > .5 && uView < 1.5) { outColor = vec4(v.rgb, 1.); return; }
   if (uView > 1.5) { outColor = vec4(c, 1.); return; }
-  outColor = vec4(c * v.a + v.rgb, 1.);
+  outColor = vec4(finite(c * v.a + v.rgb), 1.);
 }
 `;
 
-const DOWN_FRAG = /* glsl */ `
+const downFrag = ({ guard = false }: PipelineStyle) => /* glsl */ `
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D tSrc;
 uniform vec2 uTexel;
 uniform float uFirst;
+uniform vec2 uKnee;
+${guard ? GUARD : PASS_THROUGH}
+vec3 tap(vec2 uv) { return finite(texture(tSrc, uv).rgb); }
 vec3 karis(vec3 c) { return c / (1. + max(max(c.r, c.g), c.b) * .25); }
 void main() {
   vec2 t = uTexel;
-  vec3 a = texture(tSrc, vUv + t * vec2(-2., 2.)).rgb;
-  vec3 b = texture(tSrc, vUv + t * vec2(0., 2.)).rgb;
-  vec3 c = texture(tSrc, vUv + t * vec2(2., 2.)).rgb;
-  vec3 d = texture(tSrc, vUv + t * vec2(-2., 0.)).rgb;
-  vec3 e = texture(tSrc, vUv).rgb;
-  vec3 f = texture(tSrc, vUv + t * vec2(2., 0.)).rgb;
-  vec3 g = texture(tSrc, vUv + t * vec2(-2., -2.)).rgb;
-  vec3 h = texture(tSrc, vUv + t * vec2(0., -2.)).rgb;
-  vec3 i = texture(tSrc, vUv + t * vec2(2., -2.)).rgb;
-  vec3 j = texture(tSrc, vUv + t * vec2(-1., 1.)).rgb;
-  vec3 k = texture(tSrc, vUv + t * vec2(1., 1.)).rgb;
-  vec3 l = texture(tSrc, vUv + t * vec2(-1., -1.)).rgb;
-  vec3 m = texture(tSrc, vUv + t * vec2(1., -1.)).rgb;
+  vec3 a = tap(vUv + t * vec2(-2., 2.));
+  vec3 b = tap(vUv + t * vec2(0., 2.));
+  vec3 c = tap(vUv + t * vec2(2., 2.));
+  vec3 d = tap(vUv + t * vec2(-2., 0.));
+  vec3 e = tap(vUv);
+  vec3 f = tap(vUv + t * vec2(2., 0.));
+  vec3 g = tap(vUv + t * vec2(-2., -2.));
+  vec3 h = tap(vUv + t * vec2(0., -2.));
+  vec3 i = tap(vUv + t * vec2(2., -2.));
+  vec3 j = tap(vUv + t * vec2(-1., 1.));
+  vec3 k = tap(vUv + t * vec2(1., 1.));
+  vec3 l = tap(vUv + t * vec2(-1., -1.));
+  vec3 m = tap(vUv + t * vec2(1., -1.));
   vec3 o;
   if (uFirst > .5) {
     o = karis(e) * .125 + karis((a + c + g + i) * .25) * .125 + karis((b + d + f + h) * .25) * .25 + karis((j + k + l + m) * .25) * .5;
     // Soft-knee threshold: only the fire, glints and sun-struck marble bloom.
     float br = max(max(o.r, o.g), o.b);
-    float knee = clamp(br - 1.1, 0., 1.2);
-    float w = max(knee * knee / 4.8, br - 2.3) / max(br, 1e-4);
+    float knee = clamp(br - uKnee.x, 0., uKnee.y - uKnee.x);
+    float w = max(knee * knee / (4. * (uKnee.y - uKnee.x)), br - uKnee.y) / max(br, 1e-4);
     o *= w;
   } else {
     o = e * .125 + (a + c + g + i) * .03125 + (b + d + f + h) * .0625 + (j + k + l + m) * .125;
@@ -256,7 +287,7 @@ void main() {
 }
 `;
 
-const FINAL_FRAG = /* glsl */ `
+const finalFrag = ({ guard = false }: PipelineStyle) => /* glsl */ `
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
@@ -271,6 +302,8 @@ uniform vec3 uMist;
 uniform vec2 uSunUv;
 uniform float uSunOn;
 uniform float uHueKeep;
+uniform float uVignette;
+${guard ? GUARD : PASS_THROUGH}
 ${NOISE_2D}
 ${COLOR}
 void main() {
@@ -283,8 +316,8 @@ void main() {
   hdr.r = texture(tComp, uv - ca).r;
   hdr.g = texture(tComp, uv).g;
   hdr.b = texture(tComp, uv + ca).b;
-  vec3 bloom = texture(tBloom, uv).rgb;
-  vec3 c = hdr + bloom * uBloom;
+  vec3 bloom = finite(texture(tBloom, uv).rgb);
+  vec3 c = finite(hdr) + bloom * uBloom;
   // Soft sun glare streaks when the sun is on screen.
   if (uSunOn > 0.) {
     vec2 sd = (uv - uSunUv) * vec2(uResolution.x / uResolution.y, 1.);
@@ -300,7 +333,7 @@ void main() {
   c = mix(c, c * vec3(1.03, 1., .95), l * l * .4);
   // Mist vignette: the frame edge dissolves into morning haze instead of darkening.
   float v = smoothstep(.18, .75, r2 * 1.9);
-  c = mix(c, uMist, v * .22);
+  c = mix(c, uMist, v * uVignette);
   c = linearToSrgb(c);
   float g = hash12(gl_FragCoord.xy + fract(uTime) * 311.) - .5;
   c += g * (.018 + .01 * (1. - l));
@@ -416,15 +449,10 @@ export class Pipeline {
 
   private readonly copyMat = raw(COPY_FRAG, { tSrc: { value: null } });
   private readonly linearDepthMat = raw(LINEAR_DEPTH_FRAG, { tDepth: { value: null }, uNear: { value: 0.1 }, uFar: { value: 700 } });
-  private readonly volMat = raw(VOLUME_FRAG, {
-    tDepth: { value: null }, tHistory: { value: null }, tShadow: { value: null }, tNoise: { value: null },
-    uShadowMatrix: { value: new Matrix4() }, uInvProj: { value: new Matrix4() }, uCamWorld: { value: new Matrix4() }, uPrevViewProj: { value: new Matrix4() },
-    uCamPos: { value: new Vector3() }, uSunDir: { value: new Vector3() }, uSunColor: { value: new Vector3() }, uAmbient: { value: new Vector3() },
-    uFirePos: { value: new Vector3() }, uFireColor: { value: new Vector3() }, uFireLight: { value: 1 },
-    uTime: { value: 0 }, uSteps: { value: 32 }, uMaxDist: { value: 46 }, uDensity: { value: 0.02 }, uFrame: { value: 0 }, uHistoryMix: { value: 0.2 },
-  });
-  private readonly combineMat = raw(COMBINE_FRAG, { tScene: { value: null }, tVolume: { value: null }, uTime: { value: 0 }, uHaze: { value: [0, 0, 1, 1] }, uHazeOn: { value: 0 }, uView: { value: 0 } });
-  private readonly downMat = raw(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new Vector2() }, uFirst: { value: 0 } });
+  private readonly volMat: RawShaderMaterial;
+  private readonly combineMat: RawShaderMaterial;
+  private readonly downMat: RawShaderMaterial;
+  private readonly finalMat: RawShaderMaterial;
   private readonly upMat = (() => {
     const m = raw(UP_FRAG, { tSrc: { value: null }, uTexel: { value: new Vector2() }, uRadius: { value: 1 } }, CustomBlending);
     m.blendEquation = AddEquation;
@@ -432,14 +460,23 @@ export class Pipeline {
     m.blendDst = OneFactor;
     return m;
   })();
-  private readonly finalMat = raw(FINAL_FRAG, {
-    tComp: { value: null }, tBloom: { value: null }, uBloom: { value: 0.6 }, uExposure: { value: 1 }, uTime: { value: 0 },
-    uResolution: { value: new Vector2() }, uFlash: { value: 0 }, uMist: { value: new Vector3(0.93, 0.96, 0.95) }, uSunUv: { value: new Vector2() }, uSunOn: { value: 0 },
-    uHueKeep: { value: 0.6 },
-  });
-
-  constructor(private readonly renderer: WebGLRenderer, private settings: QualitySettings, mirrorCamera: PerspectiveCamera) {
+  constructor(private readonly renderer: WebGLRenderer, private settings: QualitySettings, mirrorCamera: PerspectiveCamera, style: PipelineStyle = {}) {
     this.mirrorCamera = mirrorCamera;
+    const [lo, hi] = style.knee ?? [1.1, 2.3];
+    this.volMat = raw(volumeFrag(style), {
+      tDepth: { value: null }, tHistory: { value: null }, tShadow: { value: null }, tNoise: { value: null },
+      uShadowMatrix: { value: new Matrix4() }, uInvProj: { value: new Matrix4() }, uCamWorld: { value: new Matrix4() }, uPrevViewProj: { value: new Matrix4() },
+      uCamPos: { value: new Vector3() }, uSunDir: { value: new Vector3() }, uSunColor: { value: new Vector3() }, uAmbient: { value: new Vector3() },
+      uFirePos: { value: new Vector3() }, uFireColor: { value: new Vector3() }, uFireLight: { value: 1 },
+      uTime: { value: 0 }, uSteps: { value: 32 }, uMaxDist: { value: 46 }, uDensity: { value: 0.02 }, uFrame: { value: 0 }, uHistoryMix: { value: 0.2 },
+    });
+    this.combineMat = raw(combineFrag(style), { tScene: { value: null }, tVolume: { value: null }, uTime: { value: 0 }, uHaze: { value: [0, 0, 1, 1] }, uHazeOn: { value: 0 }, uView: { value: 0 } });
+    this.downMat = raw(downFrag(style), { tSrc: { value: null }, uTexel: { value: new Vector2() }, uFirst: { value: 0 }, uKnee: { value: new Vector2(lo, hi) } });
+    this.finalMat = raw(finalFrag(style), {
+      tComp: { value: null }, tBloom: { value: null }, uBloom: { value: 0.6 }, uExposure: { value: 1 }, uTime: { value: 0 },
+      uResolution: { value: new Vector2() }, uFlash: { value: 0 }, uMist: { value: new Vector3(0.93, 0.96, 0.95) }, uSunUv: { value: new Vector2() }, uSunOn: { value: 0 },
+      uHueKeep: { value: 0.6 }, uVignette: { value: style.vignette ?? 0.22 },
+    });
   }
 
   get size() { return new Vector2(this.width, this.height); }
@@ -551,13 +588,16 @@ export class Pipeline {
     ld.uNear.value = camera.near;
     ld.uFar.value = camera.far;
     this.fs.run(r, this.linearDepthMat, this.depthLinear);
-    this.captureRefraction(hooks);
+    r.setRenderTarget(this.hdr);
+    // No crystals (the night scene): nothing needs a copy of the frame to refract.
+    const refracts = scenes.crystal.children.length > 0;
+    if (refracts) this.captureRefraction(hooks);
     hooks.setCrystalPass(CRYSTAL_PASS.beyondFire);
     r.render(scenes.crystal, camera);
     hooks.setSceneDepth(this.depthLinear.texture);
     r.render(scenes.fire, camera);
     hooks.setSceneDepth(null);
-    this.captureRefraction(hooks);
+    if (refracts) this.captureRefraction(hooks);
     hooks.setCrystalPass(CRYSTAL_PASS.nearFire);
     r.render(scenes.crystal, camera);
     hooks.setCrystalPass(CRYSTAL_PASS.all);

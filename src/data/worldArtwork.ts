@@ -15,6 +15,8 @@ export interface ResolvedWorldArtwork {
 }
 
 const BUILTIN_SCENES: Record<string, string> = {
+  warhammer_40k: '/art/theme/worlds/warhammer_40k-scene.png',
+  fanren_xiuxian: '/art/theme/worlds/fanren_xiuxian-scene.png',
   japanese_school: '/art/theme/worlds/japanese_school-scene.png',
   desire_metropolis: '/art/theme/worlds/desire_metropolis-scene.png',
   wuxia_world: '/art/theme/worlds/wuxia_world-scene.png',
@@ -24,6 +26,8 @@ const BUILTIN_SCENES: Record<string, string> = {
 };
 
 export const WORLD_ARTWORK_PRESETS: WorldArtworkPreset[] = [
+  { id: 'warhammer_40k', name: '战锤40K', tone: '暗金哥特', src: BUILTIN_SCENES.warhammer_40k },
+  { id: 'fanren_xiuxian', name: '凡人修仙传', tone: '青玉仙雾', src: BUILTIN_SCENES.fanren_xiuxian },
   { id: 'japanese_school', name: '日式校园', tone: '晨雾青蓝', src: BUILTIN_SCENES.japanese_school },
   { id: 'desire_metropolis', name: '烟火人间', tone: '暖金都会', src: BUILTIN_SCENES.desire_metropolis },
   { id: 'wuxia_world', name: '武侠世界', tone: '浅玉山水', src: BUILTIN_SCENES.wuxia_world },

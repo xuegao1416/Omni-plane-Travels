@@ -43,6 +43,7 @@ export default function StepProfessionTalents({
   const [drawNotice, setDrawNotice] = useState('');
   const drawTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const professionId = personalInfo.professionId ?? null;
+  const hasTree = config.professions.length > 0;
   const talentIds = personalInfo.innateTalentIds ?? [];
   const drawnTalentIds = personalInfo.creationDrawnTalentIds ?? [];
   const drawCount = personalInfo.creationDrawCount ?? 0;
@@ -145,11 +146,11 @@ export default function StepProfessionTalents({
     <div className="profession-creation-step profession-creation-step--v2">
       <header className="profession-creation-step__header">
         <span>第二步 · 道路与命格</span>
-        <h2>职业与先天天赋</h2>
-        <p>先翻开命运之牌确定道路，再把同一池降临点数分配给属性、直选天赋或命运抽卡。</p>
+        <h2>{hasTree ? '职业与先天天赋' : '先天天赋'}</h2>
+        <p>{hasTree ? '先翻开命运之牌确定道路，再把同一池降临点数分配给属性、直选天赋或命运抽卡。' : '可用降临点数直接选择天赋，或抽取命运之牌。'}</p>
       </header>
 
-      <section className="tarot-stage" aria-label="职业展示台">
+      {hasTree && <section className="tarot-stage" aria-label="职业展示台">
         <div className="tarot-stage__card" data-accent={visual?.accentKey ?? 'silver'}>
           <span className="tarot-stage__emblem">
             {visual
@@ -175,7 +176,7 @@ export default function StepProfessionTalents({
             <button type="button" className="tarot-stage__free-path" onClick={() => chooseProfession(null)}>维持无职者之道</button>
           )}
         </div>
-      </section>
+      </section>}
 
       {statConfig && (
         <StepAbilityAlloc

@@ -30,8 +30,6 @@ describe('workshop v2 metadata', () => {
       gameplay_module: { kind: 'custom-gameplay-module', schemaVersion: 1, id: 'mod', name: 'M', version: '1.0.0', author: 'a', scope: 'world', state: {}, logic: { onGameStart: [], onTurnEnd: [], onTick: [], onChoice: [] }, permissions: { read: [], write: 'own-state-only' } },
       event_pack: { manifest: { id: 'events', name: 'Events', version: '1.0.0', type: 'rule' }, rules: [] },
       workflow_pack: { id: 'flow', name: 'Flow', version: 1, nodes: [], connections: [] },
-      adventure_pack: { id: 'adventure', name: 'Adventure', scenes: [{ id: 'gate', text: '门前', options: [{ label: '进去' }] }] },
-      visual_theme: { id: 'theme', name: 'Theme', tokens: { '--d-gold': '#aa8844' } },
     };
 
     for (const [type, data] of Object.entries(valid)) {
@@ -115,25 +113,5 @@ describe('workshop v2 metadata', () => {
     expect(result.errors).toContainEqual(expect.objectContaining({
       code: 'INCOMPATIBLE', id: 'shared', requiredVersion: '3.0.0', actualVersion: '2.0.0',
     }));
-  });
-});
-
-describe('workshop content rules for adventures and themes', () => {
-  test('adventure scenes need unique ids, text, labelled options and links to existing scenes', () => {
-    const scene = (id: string, options: unknown[] = []) => ({ id, text: `${id} 的场景`, options });
-    expect(validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', scenes: [scene('gate', [{ label: '进门', next: 'hall' }]), scene('hall')] }).ok).toBe(true);
-    expect(validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', chapters: [scene('one')] }).ok).toBe(true);
-    const broken = validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', scenes: [scene('gate', [{ label: '进门', next: 'nowhere' }])] });
-    expect(broken).toMatchObject({ ok: false, code: 'INVALID_ADVENTURE_LINK' });
-    expect(validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', scenes: [scene('gate'), scene('gate')] })).toMatchObject({ ok: false, code: 'INVALID_ADVENTURE_SCENE' });
-    expect(validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', scenes: [{ id: 'x', text: '' }] }).ok).toBe(false);
-    expect(validateWorkshopContent('adventure_pack', { id: 'a', name: 'A', scenes: [scene('x', [{ next: 'x' }])] }).ok).toBe(false);
-  });
-
-  test('visual themes only accept --d- colour tokens with plain colour values', () => {
-    expect(validateWorkshopContent('visual_theme', { id: 't', name: 'T', themes: { night: { '--d-gold': '240, 200, 120' }, dawn: { '--d-ink': '#223344' } } }).ok).toBe(true);
-    expect(validateWorkshopContent('visual_theme', { id: 't', name: 'T', tokens: { '--d-gold': 'url(https://evil.test/x.png)' } }).ok).toBe(false);
-    expect(validateWorkshopContent('visual_theme', { id: 't', name: 'T', tokens: { 'background': '#fff' } }).ok).toBe(false);
-    expect(validateWorkshopContent('visual_theme', { id: 't', name: 'T', themes: { neon: { '--d-gold': '#fff' } } }).ok).toBe(false);
   });
 });

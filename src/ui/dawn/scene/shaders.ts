@@ -344,6 +344,7 @@ uniform int uSteps;
 uniform sampler2D tSceneDepth;
 uniform float uDepthOn;
 uniform vec2 uResolution;
+uniform float uCool;
 varying vec3 vWorld;
 ${NOISE_2D}
 ${NOISE_3D}
@@ -376,6 +377,14 @@ vec3 fireColor(float k) {
   c = mix(c, vec3(1., .3, .04), smoothstep(.25, .55, k));
   c = mix(c, vec3(1., .5, .1), smoothstep(.5, .8, k));
   c = mix(c, vec3(1., .68, .22), smoothstep(.78, 1., k));
+  return c;
+}
+// Star-torch palette (uCool = 1): violet skin, ice-blue body, white-gold heart.
+vec3 starColor(float k) {
+  vec3 c = mix(vec3(.09, .02, .34), vec3(.1, .12, .8), smoothstep(0., .3, k));
+  c = mix(c, vec3(.16, .4, 1.), smoothstep(.25, .55, k));
+  c = mix(c, vec3(.5, .78, 1.), smoothstep(.5, .8, k));
+  c = mix(c, vec3(1., .95, .86), smoothstep(.78, 1., k));
   return c;
 }
 // x: flame (0..1), the luminous gas fraction; y: normalised temperature.
@@ -459,7 +468,7 @@ void main() {
       // Black-body: colour from temperature, radiance rising steeply with it. This is
       // the brightness of optically thick flame, well above sunlit marble.
       float k2 = k * k;
-      vec3 S = fireColor(k) * (1.2 + 8. * k2 * k2);
+      vec3 S = mix(fireColor(k), starColor(k), uCool) * (1.2 + 8. * k2 * k2);
       // Hot glowing soot is thick; the cool ragged tips are thin and let the hall through.
       float a = 1. - exp(-ft.x * (.8 + 2.8 * k) * dt);
       E += T * S * a;
@@ -488,6 +497,7 @@ export function fireMaterial(shared: SharedUniforms, origin: Vector3, radius: nu
     tSceneDepth: { value: null as Texture | null },
     uDepthOn: { value: 0 },
     uResolution: shared.uResolution,
+    uCool: { value: 0 },
   };
   const material = new ShaderMaterial({
     uniforms,
@@ -555,6 +565,7 @@ varying float vAge;
 varying float vBright;
 varying vec2 vVel;
 varying float vStretch;
+uniform float uCool;
 ${COLOR}
 void main() {
   vec2 q = gl_PointCoord - .5;
@@ -565,7 +576,7 @@ void main() {
   a *= a;
   if (a < .003) discard;
   // Sparks leave the flame yellow-orange and cool to a dull red as they climb.
-  vec3 c = flameRamp(.8 - vAge * .62) * (1.5 + 4.5 * (1. - vAge));
+  vec3 c = mix(flameRamp(.8 - vAge * .62), mix(vec3(.12, .2, .9), vec3(.75, .9, 1.), 1. - vAge), uCool) * (1.5 + 4.5 * (1. - vAge));
   float k = a * clamp(vBright, 0., 1.);
   gl_FragColor = vec4(c * a * vBright, k * .6);
 }
@@ -578,6 +589,7 @@ export function emberMaterial(shared: SharedUniforms, origin: Vector3) {
     uPixelRatio: shared.uPixelRatio,
     uFlare: { value: 0 },
     uOrigin: { value: origin },
+    uCool: { value: 0 },
   };
   return {
     material: new ShaderMaterial({

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { novelEvidenceNoteSchema, novelOverviewSchema, parseNovelEvidenceNoteResponse, parseNovelOverviewResponse } from './analysisSchema';
-import { estimateNovelTokens, hashNovelText } from './segmentation';
+import { findTokenBudgetEnd, hashNovelText, measureNovelTokenCounts, tokensFromCounts } from './segmentation';
 import type { NovelDataset, NovelEvidenceNote, NovelStaticMaterial } from './types';
 import type { ParsedNovelSegmentAnalysis } from './analysisSchema';
 
@@ -46,10 +46,15 @@ export interface NovelPreparationCheckpoint {
 
 /** Existing accepted products keep their identity; new imports use fixed semantic windows. */
 export function buildNovelSemanticUnits(dataset: NovelDataset): NovelSemanticUnit[] {
+  const chapterById = new Map(dataset.chapters.map(chapter => [chapter.id, chapter]));
   return dataset.segments.map(segment => {
-    const sourceText = segment.sourceText?.trim() || dataset.chapters.filter(chapter => segment.chapterIds.includes(chapter.id)).map(chapter => chapter.content.trim()).join('\n\n');
+    const sourceText = segment.sourceText?.trim() || segment.chapterIds
+      .map(id => chapterById.get(id))
+      .filter((chapter): chapter is NonNullable<typeof chapter> => Boolean(chapter))
+      .map(chapter => chapter.content.trim())
+      .join('\n\n');
     const ranges = segment.sourceRanges?.length ? segment.sourceRanges.map(({ chapterId, startOffset, endOffset }) => ({ chapterId, startOffset, endOffset })) : segment.chapterIds.flatMap(chapterId => {
-      const chapter = dataset.chapters.find(chapter => chapter.id === chapterId);
+      const chapter = chapterById.get(chapterId);
       if (!chapter) return [];
       const text = segment.chapterIds.length === 1 ? sourceText : chapter.content.trim();
       const startOffset = chapter.content.indexOf(text);
@@ -67,12 +72,7 @@ export function budgetedSourceSlices(source: string, maxTokens: number): Array<{
   while (start < source.length) {
     while (start < source.length && /\s/.test(source[start])) start++;
     if (start >= source.length) break;
-    let low = start + 1, high = source.length, end = low;
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      if (estimateNovelTokens(source.slice(start, mid)) <= maxTokens) { end = mid; low = mid + 1; }
-      else high = mid - 1;
-    }
+    let end = findTokenBudgetEnd(source, start, maxTokens);
     if (end < source.length) {
       const boundary = Math.max(source.lastIndexOf('\n', end - 1), source.lastIndexOf('。', end - 1));
       if (boundary > start + Math.floor((end - start) / 2)) end = boundary + 1;
@@ -86,27 +86,35 @@ export function budgetedSourceSlices(source: string, maxTokens: number): Array<{
 }
 
 export function packNovelRequestBatches(dataset: NovelDataset, units: NovelSemanticUnit[], budget: number): NovelRequestBatch[] {
+  const chapterById = new Map(dataset.chapters.map(chapter => [chapter.id, chapter]));
   const batches: NovelRequestBatch[] = [];
   let parts: NovelRequestPart[] = [];
+  let batchCjk = 0;
+  let batchOther = 0;
   const reusable = new Set(dataset.segments.filter(segment => segment.evidenceNotes).map(segment => segment.id));
   const flush = () => {
     if (!parts.length) return;
     const inputHash = hashNovelText(JSON.stringify(parts.map(part => part.inputHash)));
     batches.push({ id: `${dataset.id}:batch:${inputHash}`, parts,
       chapterIds: [...new Set(parts.map(part => part.range.chapterId))],
-      estimatedTokens: estimateNovelTokens(parts.map(part => part.sourceText).join('\n\n')),
+      estimatedTokens: tokensFromCounts(batchCjk, batchOther),
       evidenceReusable: parts.every(part => reusable.has(part.unitId)),
     });
     parts = [];
+    batchCjk = 0;
+    batchOther = 0;
   };
   for (const unit of units) {
-    for (const sourceRange of unit.ranges) for (const slice of budgetedSourceSlices(dataset.chapters.find(chapter => chapter.id === sourceRange.chapterId)!.content.slice(sourceRange.startOffset, sourceRange.endOffset), budget)) {
+    for (const sourceRange of unit.ranges) for (const slice of budgetedSourceSlices(chapterById.get(sourceRange.chapterId)!.content.slice(sourceRange.startOffset, sourceRange.endOffset), budget)) {
       const range = { chapterId: sourceRange.chapterId, startOffset: sourceRange.startOffset + slice.start, endOffset: sourceRange.startOffset + slice.end };
       const inputHash = hashNovelText(JSON.stringify([NOVEL_PREPARATION_VERSION, unit.id, range, slice.text]));
       const part = { id: `${unit.id}:part:${inputHash}`, unitId: unit.id, title: unit.title, range, sourceText: slice.text, inputHash };
-      if (parts.length && (estimateNovelTokens([...parts, part].map(item => item.sourceText).join('\n\n')) > budget
+      const partCounts = measureNovelTokenCounts(part.sourceText);
+      if (parts.length && (tokensFromCounts(batchCjk + partCounts.cjk, batchOther + partCounts.other) > budget
         || (dataset.taskPreparation?.mode === 'single_chapter' && parts[0].range.chapterId !== part.range.chapterId))) flush();
       parts.push(part);
+      batchCjk += partCounts.cjk;
+      batchOther += partCounts.other;
     }
   }
   flush();

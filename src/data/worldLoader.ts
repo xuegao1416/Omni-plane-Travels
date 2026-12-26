@@ -7,6 +7,8 @@ import { normalizeModules } from '../modules/normalizeModule';
 
 // ── 从 worlds.json 导入内置世界定义 ──
 import worldsData from './worlds.json';
+import { FANREN_XIUXIAN_WORLD } from './worlds/fanren';
+import { WARHAMMER_40K_WORLD } from './worlds/warhammer40k';
 
 export type {
   WorldDef, FactionDef, PresetNPCDef,
@@ -24,8 +26,10 @@ function builtinMapModule(worldId: string): WorldModule | undefined {
   return { moduleId: 'map', name: '世界地图', description: entry.description, enabled: true, moduleConfig: entry.build() as unknown as Record<string, unknown> };
 }
 
-/** 全部内置世界定义（从 worlds.json 加载；地图来自 worldMaps/） */
-export const WORLDS: WorldDef[] = (worldsData as WorldDef[]).map(world => {
+/** 全部内置世界定义（从 worlds.json + 内置模块化世界加载；地图来自 worldMaps/） */
+export const WORLDS: WorldDef[] = [WARHAMMER_40K_WORLD, FANREN_XIUXIAN_WORLD, ...(worldsData as WorldDef[])].map(world => {
+  // 内置百科正文相互提及大量专名，默认仅靠对话触发。外来世界书仍按各条的递归配置运行。
+  world = { ...world, worldBookEntries: world.worldBookEntries?.map(entry => ({ preventRecursion: true, ...entry })) };
   const modules = world.modules ? normalizeModules(world.modules) : undefined;
   const map = builtinMapModule(world.id);
   if (!map) return { ...world, ...(modules ? { modules } : {}) };
@@ -61,7 +65,18 @@ export function withBuiltinUpdates<T extends WorldDef | undefined>(world: T): T 
     modules.push(module);
     changed = true;
   }
-  return (changed ? { ...world, modules } : world) as T;
+  // 老存档的内置副本只补未改动、未配置过递归的原条目，保留玩家自编和合并导入的内容。
+  const originals = new Map(builtin.worldBookEntries?.map(entry => [entry.uid, entry]));
+  const worldBookEntries = world.worldBookEntries?.map(entry => {
+    if (entry.preventRecursion != null || entry.excludeRecursion != null || entry.delayUntilRecursion != null) return entry;
+    const original = originals.get(entry.uid);
+    if (!original?.preventRecursion || original.comment !== entry.comment || original.content !== entry.content) return entry;
+    changed = true;
+    return { ...entry, preventRecursion: true };
+  });
+  const narrativeFlags = world.narrativeFlags ?? builtin.narrativeFlags;
+  if (narrativeFlags !== world.narrativeFlags) changed = true;
+  return (changed ? { ...world, modules, worldBookEntries, narrativeFlags } : world) as T;
 }
 
 /** 写进 localStorage 前去掉内置副本里的地图数据（读出来时由 withBuiltinUpdates 换回最新版），免得每份副本都存一整张地图。 */
@@ -97,8 +112,9 @@ export function getAllWorlds(): WorldDef[] {
   return [...customs, ...builtin];
 }
 
-/** 按 id 查找世界（自建优先 + 内置兜底） */
-export function findWorldDef(worldId: string): WorldDef | undefined {
+/** 游玩中优先使用当前旅程绑定的世界；目录查询仍然是自建优先、内置兜底。 */
+export function findWorldDef(worldId: string, bound?: WorldDef): WorldDef | undefined {
+  if (bound?.id === worldId) return bound;
   // 先查 localStorage 中的自建/修改世界（优先级最高，确保修改后的内置世界不被原版覆盖）
   try {
     const custom: WorldDef[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.CUSTOM_WORLDS) || '[]');
@@ -110,6 +126,12 @@ export function findWorldDef(worldId: string): WorldDef | undefined {
   } catch { /* ignore */ }
   // 兜底：内置世界
   return WORLDS.find(w => w.id === worldId);
+}
+
+/** 存档跟随本次旅程的配置。未修改的内置原版仍可按 id 还原。 */
+export function worldSnapshotForSave(worldId: string, bound?: WorldDef): Record<string, unknown> | undefined {
+  const world = findWorldDef(worldId, bound);
+  return world && world !== BUILTIN_BY_ID.get(worldId) ? { ...compactBuiltinCopy(world) } : undefined;
 }
 
 /** 获取指定世界的嵌入式世界书条目（自建世界优先，内置兜底） */

@@ -1,4 +1,4 @@
-import type { ChronicleMergeOptions } from './chronicleActions';
+import { displayedNpcChronicles, type ChronicleMergeOptions } from './chronicleActions';
 import { useCallback, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -190,7 +190,9 @@ export function NPCDetail({ npc, npcId, truth, gameState, onClose, onUpdateChron
     if (ok) onDeleted?.();
   }, [onDeleteNpc, onDeleted, npcId]);
 
-  const chronicles = (ext.人物事迹 as string[] | undefined) ?? [];
+  // 读人物档案里的事迹：玩家认知投影从不同步事迹，读它会让面板永远显示「暂无」，
+  // 而整理/合并又以档案为基线，两边不一致时每次编辑都会被判定为「事迹已变化」。
+  const chronicles = displayedNpcChronicles(ext, truth);
   const rd = npc.关系数据 ?? {};
   const sj = npc.社会身份 ?? { 职业: '', 社会地位: '' };
   const pi = npc.个人信息 ?? { 外貌: '', 表性格: '', 里性格: '', 当前想法: '', 当前穿着: '', 当前位置: '', 当前状态: '', 备注: '' };

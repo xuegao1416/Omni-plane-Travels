@@ -15,6 +15,8 @@ export interface WorldState {
    * 不同世界观有不同的状态轴，由世界生成时定义
    */
   状态轴?: Record<string, Record<string, string>>;
+  /** 开局选定的时间线/纪元锚点（多时间线世界使用，供时钟、提示词与存档持久化读取）。 */
+  当前时间线?: { id: string; name: string; eraLabel: string; summary?: string; aiContext?: string };
 }
 
 /**

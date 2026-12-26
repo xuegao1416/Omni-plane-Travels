@@ -4,6 +4,7 @@ import type { ProfessionAbilityDef,ProfessionModuleSchema,StatModuleSchema } fro
 import type { GameState } from '../../../schema/variables';
 import { describeProfessionAbilityMechanics } from '../../../gameplay/profession';
 import { canUnlockProfessionAbility } from '../../../domains/abilities/rules';
+import { hasProfessionContent } from '../../../gameplay/profession/featureGate';
 import { professionEmblemSrc,resolveProfessionVisual } from '../../../data/professions/professionVisuals';
 import '../../../styles/profession-library.css';
 import ProfessionBook from '../../profession/ProfessionBook';
@@ -41,7 +42,7 @@ export default function ProfessionTreePanel({
   const canUse = Boolean(owned && selected && (selected.type === 'active' || selected.type === 'ultimate') && selected.activation && (selected.activation.effects?.length || selected.activation.rewards?.length));
   const mechanics = selected ? describeProfessionAbilityMechanics(selected, statConfig, gameState) : '';
 
-  if (!config?.professions.length) return <div className="profession-tree-canvas__empty">当前世界没有挂载可用职业包。</div>;
+  if (!hasProfessionContent(config)) return <div className="profession-tree-canvas__empty">当前世界没有挂载可用职业包。</div>;
   if (!profession) {
     return <div className="profession-game-panel">
       <div className="profession-tree-canvas__empty">当前角色选择了无职业。先天天赋与自由技能仍然保留，但没有职业树可展开。</div>

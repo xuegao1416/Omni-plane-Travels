@@ -24,7 +24,7 @@ function root(state: GameState): GameplayStateRoot {
 function dayNumber(state: GameState, world: WorldDef | undefined): number {
   const clock = state.世界?.时间系统?.时钟;
   if (!clock) return 1;
-  const config = normalizeTimeSystemConfig(getTimeSystemFromWorld(world));
+  const config = normalizeTimeSystemConfig(getTimeSystemFromWorld(world, state.世界?.当前时间线?.id));
   const now = getWorldClockIndices(clock, config).day;
   const start = getWorldClockIndices({ ...clock, elapsedMinutes: 0 }, config).day;
   return now - start + 1;
@@ -61,7 +61,7 @@ export function coreFactSpecs(world?: WorldDef): FactSpec[] {
     { id: 'world.hour', module: 'core', type: 'number', label: '当前钟点（0-23）',
       read: state => {
         const clock = state.世界?.时间系统?.时钟;
-        return clock ? getWorldClockIndices(clock, getTimeSystemFromWorld(world)).hourOfDay : undefined;
+        return clock ? getWorldClockIndices(clock, getTimeSystemFromWorld(world, state.世界?.当前时间线?.id)).hourOfDay : undefined;
       }, writable: [] },
     { id: 'world.day', module: 'core', type: 'number', label: '第几天（从开局算起）', read: state => dayNumber(state, world), writable: [] },
     { id: 'world.weather', module: 'core', type: 'string', label: '天气', aliases: ['世界.时间系统.当前天气'],

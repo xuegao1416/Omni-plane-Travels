@@ -58,28 +58,42 @@ export interface PipelineConfig {
 }
 
 /**
- * 默认执行顺序（写入阶段并行，检索阶段串行）
- * 1. main — 正文生成
- * 2. memory_write + memory_summary + memory_vector — 写入阶段（并行，都只依赖正文结果）
- * 3. memory_query_rewrite — 查询改写
- * 4. memory_retrieve_plan — 检索规划
- * 5. memory_multi_round — 多轮补充
- * 6. memory_rerank — 精排
- * 7. memory_retrieve_finalize — 检索收尾
- * 8. memory_compile — 编译注入
- * 9. variable — 变量提取
+ * 默认执行顺序
+ * 1. memory_retrieve_plan — 发送前检索：关键词召回、可选的语义召回、AI 检索规划与编译，结果注入本轮正文
+ * 2. main — 正文生成
+ * 3. memory_write + memory_summary + memory_vector — 写入阶段（并行，都只依赖正文结果）
+ * 4. variable — 变量提取
+ *
+ * 检索曾排在正文之后，结果要等到下一轮才用，又会被下一轮的发送前召回覆盖，
+ * 等于每轮白跑查询改写、检索规划和精排三次调用。参考实现（异界转生录）同样是在发送前整理记忆。
  */
 export const DEFAULT_EXECUTION_ORDER: PipelineTaskId[][] = [
+  ['memory_retrieve_plan'],
   ['main'],
   ['memory_write', 'memory_summary', 'memory_vector'],  // 写入阶段并行
-  ['memory_query_rewrite'],
-  ['memory_retrieve_plan'],
-  ['memory_multi_round'],
-  ['memory_rerank'],
-  ['memory_retrieve_finalize'],
-  ['memory_compile'],
   ['variable'],
 ];
+
+/**
+ * 已并入发送前检索的旧阶段。ID 保留下来，旧存档里的回合恢复记录仍能被读取；
+ * 新回合里它们一开始就是「已跳过」，管线监控也不再显示。
+ */
+export const RETIRED_STAGES: readonly PipelineTaskId[] = [
+  'memory_query_rewrite',
+  'memory_multi_round',
+  'memory_rerank',
+  'memory_retrieve_finalize',
+  'memory_compile',
+];
+
+/** 只为当轮正文服务的阶段：正文已经生成后补交回合时不再重跑它们，它们失败也不需要补交。 */
+export function preMainStages(order: readonly PipelineTaskId[][]): Set<PipelineTaskId> {
+  const mainIndex = order.findIndex(step => step.includes('main'));
+  const stages = new Set<PipelineTaskId>(mainIndex > 0 ? order.slice(0, mainIndex).flat() : []);
+  // 旧版回合恢复记录里检索规划还排在正文之后；它现在同样只为当轮正文准备记忆。
+  stages.add('memory_retrieve_plan');
+  return stages;
+}
 
 /** 阶段标签 */
 export const STAGE_LABELS: Record<PipelineTaskId, string> = {
@@ -87,7 +101,7 @@ export const STAGE_LABELS: Record<PipelineTaskId, string> = {
   memory_write: '记忆写入',
   memory_summary: '摘要保存',
   memory_query_rewrite: '查询改写',
-  memory_retrieve_plan: '检索规划',
+  memory_retrieve_plan: '发送前检索',
   memory_multi_round: '多轮补充',
   memory_rerank: '精排',
   memory_retrieve_finalize: '检索收尾',
@@ -106,12 +120,13 @@ export function createPipelineStatus(round: number): PipelineStatus {
       memory_write: { status: 'pending', label: STAGE_LABELS.memory_write },
       memory_summary: { status: 'pending', label: STAGE_LABELS.memory_summary },
       memory_vector: { status: 'pending', label: STAGE_LABELS.memory_vector },
-      memory_query_rewrite: { status: 'pending', label: STAGE_LABELS.memory_query_rewrite },
       memory_retrieve_plan: { status: 'pending', label: STAGE_LABELS.memory_retrieve_plan },
-      memory_multi_round: { status: 'pending', label: STAGE_LABELS.memory_multi_round },
-      memory_rerank: { status: 'pending', label: STAGE_LABELS.memory_rerank },
-      memory_retrieve_finalize: { status: 'pending', label: STAGE_LABELS.memory_retrieve_finalize },
-      memory_compile: { status: 'pending', label: STAGE_LABELS.memory_compile },
+      // 已并入发送前检索的旧阶段（见 RETIRED_STAGES），新回合不会再执行。
+      memory_query_rewrite: { status: 'skipped', skipped: true, label: STAGE_LABELS.memory_query_rewrite },
+      memory_multi_round: { status: 'skipped', skipped: true, label: STAGE_LABELS.memory_multi_round },
+      memory_rerank: { status: 'skipped', skipped: true, label: STAGE_LABELS.memory_rerank },
+      memory_retrieve_finalize: { status: 'skipped', skipped: true, label: STAGE_LABELS.memory_retrieve_finalize },
+      memory_compile: { status: 'skipped', skipped: true, label: STAGE_LABELS.memory_compile },
       variable: { status: 'pending', label: STAGE_LABELS.variable },
       settlement: { status: 'pending', label: STAGE_LABELS.settlement },
     },

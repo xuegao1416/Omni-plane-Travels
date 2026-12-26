@@ -14,7 +14,8 @@ export interface MappedEntry {
   constant: boolean;
   enabled: boolean;
   keys: string[];
-  position: 'before_char' | 'after_char';
+  position: import('../../../../data/worlds-schema').WorldBookPosition;
+  role?: import('../../../../data/worlds-schema').WorldBookRole;
   order: number;
   depth: number;
   entryType?: string;

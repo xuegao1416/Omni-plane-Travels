@@ -1,6 +1,6 @@
 [package]
 name = "omni-plane-travels"
-version = "3.0.0"
+version = "3.1.0"
 description = "世界漫游指南 - AI 驱动的互动小说引擎"
 authors = ["Omni-plane Travels"]
 license = "MIT"

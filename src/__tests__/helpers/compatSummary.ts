@@ -9,17 +9,20 @@ import { createGameplayHost } from '../../core/registry';
  * 重构改变内部存储位置时，只改这里的读取方式；摘要里的数值保持不变，
  * 有意的语义变化必须在 saveCompat.test.ts 里逐条写明。
  */
+// 旧基线在 en-US 的排序规则下生成。固定键的比对顺序，避免系统语言改变物品、人物和物资的排列。
+const compareIds = new Intl.Collator('en-US').compare;
+
 function survivalSummary(state: GameState, world: WorldDef | undefined) {
   if (state.resources) {
     // 资源模块（v2）：数量与上限经变量注册表读取，与旧版 生存资源.数量/最大值 一一对应。
     const facts = createGameplayHost(world, state).facts;
     return Object.keys(state.resources.stocks)
       .map(id => [id, facts.read(state, `player.resources.${id}`) as number ?? null, facts.read(state, `player.resources.${id}.max`) as number ?? null] as const)
-      .sort(([left], [right]) => left.localeCompare(right));
+      .sort(([left], [right]) => compareIds(left, right));
   }
   return Object.entries(state.玩家.生存资源 ?? {})
     .map(([id, resource]) => [id, resource?.数量 ?? null, resource?.最大值 ?? null] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
+    .sort(([left], [right]) => compareIds(left, right));
 }
 
 export function summarizeCompatState(state: GameState, world?: WorldDef) {
@@ -28,12 +31,12 @@ export function summarizeCompatState(state: GameState, world?: WorldDef) {
   const stats = Object.entries(vitals)
     .filter(([key]) => key !== '血量' && key !== '体力值')
     .map(([key, value]) => [key, value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
+    .sort(([left], [right]) => compareIds(left, right));
   const abilities = player.能力系统;
   const business = player.经营资产;
   const npcs = Object.entries(state.人物档案 ?? {})
     .map(([id, npc]) => [id, npc?.关系数据?.好感度 ?? null, npc?.关系数据?.关系类型 ?? null] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
+    .sort(([left], [right]) => compareIds(left, right));
   const tasks = player.任务系统;
   return {
     player: {
@@ -52,7 +55,7 @@ export function summarizeCompatState(state: GameState, world?: WorldDef) {
     stats,
     currency: { name: player.货币资源?.主货币?.名称 ?? '', amount: player.货币资源?.主货币?.数量 ?? null },
     items: Object.entries(player.物品栏 ?? {}).map(([name, item]) => [name, item?.数量 ?? null] as const)
-      .sort(([left], [right]) => left.localeCompare(right)),
+      .sort(([left], [right]) => compareIds(left, right)),
     skills: Object.keys(player.技能系统 ?? {}).sort(),
     abilities: abilities ? {
       talentPoints: abilities.天赋点 ?? 0,
@@ -73,11 +76,11 @@ export function summarizeCompatState(state: GameState, world?: WorldDef) {
       // 经营模块（v2）：资金已并入钱袋，这里记 null；产业与仓库一一对应旧版资产列表与库存。
       funds: null,
       assets: Object.entries(state.economy.holdings).map(([id, holding]) => [id, holding.level, holding.status] as const),
-      inventory: Object.entries(state.economy.warehouse).sort(([left], [right]) => left.localeCompare(right)),
+      inventory: Object.entries(state.economy.warehouse).sort(([left], [right]) => compareIds(left, right)),
     } : business ? {
       funds: business.资金 ?? null,
       assets: (business.资产列表 ?? []).map(asset => [asset.id, asset.等级, asset.状态] as const),
-      inventory: Object.entries(business.库存 ?? {}).sort(([left], [right]) => left.localeCompare(right)),
+      inventory: Object.entries(business.库存 ?? {}).sort(([left], [right]) => compareIds(left, right)),
     } : null,
     dice: { count: state.dice?.history?.length ?? 0, lastTotal: state.dice?.lastRoll?.total ?? state.dice?.history?.at(-1)?.total ?? null },
     npcs,

@@ -1,0 +1,212 @@
+/* ═══════════════════════════════════════════════
+   时间线抉择 · era chronicle (StepTimelineSelect.tsx).
+   A chronometer rail of the world's eras over the dossier of the selected
+   era. Colours are written as rgb(var(--d-<role>, <night rgb>)) so the dawn
+   theme re-points them; every era brings its own accent (--tl-accent).
+   Motion: transform / opacity only.
+   ═══════════════════════════════════════════════ */
+
+.era-select {
+  --tl-accent: #d4a84f;
+  display: grid; gap: clamp(12px, 1.8vh, 20px);
+  min-width: 0; padding: 4px clamp(0px, 1vw, 12px) 10px;
+}
+.era-select__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
+.era-select__head h3 { margin: 6px 0 6px; color: rgb(var(--d-cream, 242, 227, 189)); font: 600 clamp(18px, 1.5vw, 22px)/1.3 var(--pl-font-serif); letter-spacing: .14em; }
+.era-select__head p { margin: 0; max-width: 48em; color: rgb(var(--d-ink2, 178, 170, 152)); font-size: 13px; line-height: 1.7; }
+.era-select__count { flex: none; padding-bottom: 3px; color: rgba(var(--d-gold, 217, 184, 116), .85); font: 600 10.5px/1 var(--pl-font-display); letter-spacing: .28em; white-space: nowrap; }
+
+/* ─── Rail ─── */
+.era-rail {
+  --medal: 54px;
+  --rail-top: 26px;
+  position: relative;
+  display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  padding: var(--rail-top) 0 0;
+}
+/* One segment between two eras: a gilt line, dashed with a break mark across a long gap. */
+.era-rail__gap {
+  position: absolute; top: calc(var(--rail-top) + var(--medal) / 2); height: 0;
+  display: grid; justify-items: center;
+  pointer-events: none;
+}
+.era-rail__gap::before {
+  content: ''; position: absolute; left: calc(var(--medal) / 2 + 6px); right: calc(var(--medal) / 2 + 6px); top: -1px; height: 2px;
+  background: linear-gradient(90deg, rgba(var(--d-gold-bg, 233, 207, 150), .5), rgba(var(--d-gold-bg, 233, 207, 150), .28));
+}
+.era-rail__gap.is-past::before { background: linear-gradient(90deg, rgba(var(--d-gold-bg, 233, 207, 150), .75), color-mix(in srgb, var(--tl-accent) 75%, transparent)); box-shadow: 0 0 8px color-mix(in srgb, var(--tl-accent) 45%, transparent); }
+.era-rail__gap.is-long::before {
+  height: 1px; top: 0;
+  background: repeating-linear-gradient(90deg, rgba(var(--d-gold-bg, 233, 207, 150), .55) 0 6px, transparent 6px 11px);
+  box-shadow: none;
+}
+.era-rail__gap.is-long::after {
+  content: ''; position: absolute; left: 50%; top: -8px; width: 10px; height: 16px;
+  transform: translateX(-50%) skewX(-20deg);
+  border-left: 1.5px solid rgba(var(--d-gold, 217, 184, 116), .75); border-right: 1.5px solid rgba(var(--d-gold, 217, 184, 116), .75);
+  background: rgb(var(--d-night-bg, 10, 13, 26));
+}
+.era-rail__gap small {
+  position: relative; top: -24px;
+  padding: 0 8px;
+  color: rgba(var(--d-gold, 217, 184, 116), .8); font: 500 11px/1 var(--pl-font-ui); letter-spacing: .16em; white-space: nowrap;
+}
+.era-rail__gap.is-long small { top: 14px; color: rgb(var(--d-ink3, 140, 134, 120)); }
+
+.era-node {
+  position: relative; z-index: 1;
+  display: grid; justify-items: center; align-content: start; gap: 7px;
+  min-width: 0; padding: 0 6px 4px; border: 0; background: none;
+  color: rgb(var(--d-ink2, 178, 170, 152)); text-align: center; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.era-node__medal {
+  position: relative; display: grid; place-items: center;
+  width: var(--medal); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle at 50% 36%, rgb(var(--d-raise-bg, 30, 38, 66)), rgb(var(--d-night-bg, 10, 13, 26)) 72%);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tl-accent) 60%, rgba(var(--d-gold-bg, 233, 207, 150), .5)), 0 0 0 4px rgb(var(--d-night-bg, 10, 13, 26)), 0 6px 16px rgba(var(--d-shade, 0, 0, 0), calc(.5 * var(--d-shade-k, 1)));
+  transition: transform .45s var(--pl-spring), box-shadow .35s;
+}
+/* A turning ring of ticks, lit on the chosen era. */
+.era-node__medal::after {
+  content: ''; position: absolute; inset: -9px; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--tl-accent) 85%, #fff 15%) 0deg 1.2deg, transparent 1.2deg 12deg);
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px) calc(100% - 1px), transparent 100%);
+  mask: radial-gradient(circle closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px) calc(100% - 1px), transparent 100%);
+  opacity: 0; transform: scale(.85);
+  transition: opacity .4s, transform .5s var(--pl-ease);
+  animation: pl-spin 40s linear infinite;
+}
+.era-node__medal b { color: color-mix(in srgb, var(--tl-accent) 55%, rgb(var(--d-cream, 242, 227, 189))); font: 600 15px/1 var(--pl-font-display); letter-spacing: .04em; }
+.era-node__year { margin-top: 6px; color: rgb(var(--d-ink3, 140, 134, 120)); font: 500 11px/1.2 var(--pl-font-ui); letter-spacing: .1em; }
+.era-node__name { max-width: 100%; overflow: hidden; color: rgb(var(--d-ink2, 178, 170, 152)); font: 600 13.5px/1.35 var(--pl-font-serif); letter-spacing: .06em; text-overflow: ellipsis; white-space: nowrap; transition: color .3s; }
+.era-node__badge {
+  position: absolute; top: -24px; left: 50%; transform: translateX(-50%);
+  padding: 2px 8px; border-radius: 999px;
+  color: rgb(var(--d-gold, 233, 207, 150)); background: rgba(var(--d-gold-bg, 233, 207, 150), .14);
+  box-shadow: inset 0 0 0 1px rgba(var(--d-gold-bg, 233, 207, 150), .35);
+  font: 600 10px/1.3 var(--pl-font-ui); letter-spacing: .2em; text-indent: .2em; white-space: nowrap;
+}
+.era-node:hover .era-node__medal { transform: translateY(-2px); }
+.era-node:hover .era-node__name { color: rgb(var(--d-cream, 242, 227, 189)); }
+.era-node.is-past .era-node__medal b { color: rgb(var(--d-cream, 242, 227, 189)); }
+.era-node.is-active .era-node__medal {
+  transform: scale(1.12);
+  background: radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--tl-accent) 70%, #fff 30%), var(--tl-accent) 48%, color-mix(in srgb, var(--tl-accent) 45%, #000) 100%);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 240, 210, .75), 0 0 0 4px rgb(var(--d-night-bg, 10, 13, 26)), 0 0 26px color-mix(in srgb, var(--tl-accent) 70%, transparent), 0 8px 20px rgba(var(--d-shade, 0, 0, 0), calc(.5 * var(--d-shade-k, 1)));
+}
+.era-node.is-active .era-node__medal::after { opacity: 1; transform: none; }
+.era-node.is-active .era-node__medal b { color: #fff8e8; text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
+.era-node.is-active .era-node__year { color: color-mix(in srgb, var(--tl-accent) 60%, rgb(var(--d-cream, 242, 227, 189))); }
+.era-node.is-active .era-node__badge { top: -30px; }
+.era-node.is-active .era-node__name { color: rgb(var(--d-cream, 242, 227, 189)); }
+.era-node:focus-visible { outline: none; }
+.era-node:focus-visible .era-node__medal { box-shadow: inset 0 0 0 1.5px rgba(255, 240, 210, .75), 0 0 0 3px rgb(var(--d-night-bg, 10, 13, 26)), 0 0 0 5px rgb(var(--d-aether, 143, 227, 234)); }
+
+/* ─── Dossier of the chosen era ─── */
+.era-dossier {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); gap: clamp(18px, 3vw, 44px);
+  padding: clamp(16px, 2vw, 26px) clamp(18px, 2.6vw, 34px);
+  border: 1px solid color-mix(in srgb, var(--tl-accent) 40%, rgba(var(--d-gold-bg, 233, 207, 150), .18));
+  border-radius: 4px;
+  background:
+    radial-gradient(ellipse 70% 100% at 0% 0%, color-mix(in srgb, var(--tl-accent) 20%, transparent), transparent 64%),
+    radial-gradient(ellipse 50% 70% at 100% 100%, color-mix(in srgb, var(--tl-accent) 10%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(var(--d-raise-bg, 22, 28, 50), .7), rgba(var(--d-night-bg, 8, 11, 22), .86));
+  box-shadow: inset 0 1px 0 rgba(var(--d-cream-bg, 251, 231, 181), .08), 0 22px 50px rgba(var(--d-shade, 0, 0, 0), calc(.45 * var(--d-shade-k, 1)));
+  animation: era-in .55s var(--pl-ease) both;
+}
+/* Corner brackets of a gilt dossier. */
+.era-dossier::before, .era-dossier::after {
+  content: ''; position: absolute; width: 22px; height: 22px; pointer-events: none;
+  border: 0 solid color-mix(in srgb, var(--tl-accent) 55%, rgb(var(--d-gold-bg, 233, 207, 150)));
+}
+.era-dossier::before { top: 7px; left: 7px; border-top-width: 1.5px; border-left-width: 1.5px; }
+.era-dossier::after { right: 7px; bottom: 7px; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+@keyframes era-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* The era code as a struck outline behind the text. */
+.era-dossier__mark {
+  position: absolute; right: .06em; bottom: -.2em; z-index: -1;
+  color: transparent; -webkit-text-stroke: 1px color-mix(in srgb, var(--tl-accent) 45%, transparent);
+  font: 600 clamp(120px, 15vw, 220px)/1 var(--pl-font-display); letter-spacing: .02em;
+  opacity: .55; pointer-events: none; user-select: none;
+}
+.era-dossier__story { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.era-dossier__eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.era-dossier__eyebrow span { color: color-mix(in srgb, var(--tl-accent) 65%, rgb(var(--d-cream, 242, 227, 189))); font: 600 12px/1 var(--pl-font-display); letter-spacing: .28em; }
+.era-dossier__eyebrow em {
+  padding: 3px 9px; border-radius: 999px; font-style: normal;
+  color: rgb(var(--d-gold, 233, 207, 150)); background: rgba(var(--d-gold-bg, 233, 207, 150), .14); box-shadow: inset 0 0 0 1px rgba(var(--d-gold-bg, 233, 207, 150), .35);
+  font-size: 11px; letter-spacing: .16em;
+}
+.era-dossier h4 { margin: 0; color: rgb(var(--d-cream, 242, 227, 189)); font: 700 clamp(24px, 2.4vw, 34px)/1.2 var(--pl-font-serif); letter-spacing: .08em; text-shadow: 0 2px 18px rgba(var(--d-shade, 0, 0, 0), calc(.6 * var(--d-shade-k, 1))); }
+.era-dossier__subtitle {
+  position: relative; margin: 2px 0 0; padding-left: 16px;
+  color: rgb(var(--d-cream, 236, 224, 196)); font: 500 14.5px/1.75 var(--pl-font-serif);
+}
+.era-dossier__subtitle::before { content: ''; position: absolute; left: 0; top: .3em; bottom: .3em; width: 2px; background: linear-gradient(180deg, var(--tl-accent), color-mix(in srgb, var(--tl-accent) 20%, transparent)); }
+.era-dossier__desc { margin: 0; max-width: 40em; color: rgb(var(--d-ink2, 178, 170, 152)); font-size: 13.5px; line-height: 1.85; }
+.era-dossier__tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.era-dossier__tags li {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 3px;
+  color: rgb(var(--d-cream, 236, 224, 196)); background: color-mix(in srgb, var(--tl-accent) 12%, rgba(var(--d-deep-bg, 4, 6, 13), .4));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tl-accent) 35%, transparent);
+  font-size: 12px; letter-spacing: .04em;
+}
+.era-dossier__tags svg { width: 12px; height: 12px; color: color-mix(in srgb, var(--tl-accent) 70%, #fff 30%); }
+
+/* What choosing the era sets up. */
+.era-ledger {
+  display: grid; align-content: start; gap: 10px; min-width: 0;
+  padding: 14px 18px 16px;
+  border-radius: 3px;
+  background: rgba(var(--d-deep-bg, 3, 5, 12), .42);
+  box-shadow: inset 0 0 0 1px rgba(var(--d-gold-bg, 233, 207, 150), .14);
+}
+.era-ledger h5 { display: flex; align-items: center; gap: 10px; margin: 0; color: rgb(var(--d-gold, 217, 184, 116)); font: 600 11px/1 var(--pl-font-ui); letter-spacing: .32em; }
+.era-ledger h5::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(var(--d-gold-bg, 233, 207, 150), .4), transparent); }
+.era-ledger h5:not(:first-child) { margin-top: 4px; }
+.era-ledger dl { display: grid; gap: 9px; margin: 0; }
+.era-ledger dl > div { display: grid; grid-template-columns: 6.2em minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.era-ledger dt { display: inline-flex; align-items: center; gap: 6px; color: rgb(var(--d-ink3, 140, 134, 120)); font-size: 12px; white-space: nowrap; }
+.era-ledger dt svg { flex: none; width: 14px; height: 14px; color: color-mix(in srgb, var(--tl-accent) 70%, rgb(var(--d-gold, 217, 184, 116))); transform: translateY(2px); }
+.era-ledger dd { margin: 0; min-width: 0; color: rgb(var(--d-cream, 236, 224, 196)); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.era-ledger dd small { display: block; margin-top: 3px; color: rgb(var(--d-ink3, 140, 134, 120)); font-size: 11.5px; line-height: 1.6; }
+/* World state: one plate per axis. */
+.era-ledger .era-ledger__axes { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.era-ledger .era-ledger__axes > div {
+  grid-template-columns: none; gap: 4px;
+  padding: 9px 10px; border-radius: 3px;
+  background: color-mix(in srgb, var(--tl-accent) 9%, rgba(var(--d-night-bg, 10, 13, 26), .6));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tl-accent) 26%, transparent);
+}
+.era-ledger .era-ledger__axes dt { font-size: 11px; letter-spacing: .08em; }
+.era-ledger .era-ledger__axes dd { color: color-mix(in srgb, var(--tl-accent) 40%, rgb(var(--d-cream, 242, 227, 189))); font: 600 13.5px/1.3 var(--pl-font-serif); letter-spacing: .04em; }
+
+@media (max-width: 980px) {
+  .era-dossier { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .era-select__head { display: grid; gap: 8px; }
+  .era-select__head p { font-size: 12.5px; }
+  .era-select__count { display: none; }
+  .era-rail { --medal: 44px; --rail-top: 30px; }
+  /* Segments are too short for their labels on a phone: the break mark alone tells the long gap. */
+  .era-rail__gap small { display: none; }
+  .era-node { padding: 0 2px 4px; gap: 5px; }
+  .era-node__medal b { font-size: 12.5px; }
+  .era-node__year { font-size: 10.5px; letter-spacing: .04em; }
+  .era-node__name { font-size: 12px; white-space: normal; line-height: 1.3; }
+  .era-dossier { padding: 18px 16px 16px; gap: 16px; }
+  .era-dossier__mark { font-size: 118px; }
+  .era-dossier h4 { font-size: 22px; }
+  .era-dossier__subtitle { font-size: 13.5px; }
+  .era-dossier__desc { font-size: 13px; }
+  .era-ledger { padding: 14px 14px 16px; }
+  .era-ledger dl > div { grid-template-columns: 5.6em minmax(0, 1fr); gap: 10px; }
+}
+@media (max-width: 420px) {
+  .era-node__name { display: none; }
+}

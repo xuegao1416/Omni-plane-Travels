@@ -28,7 +28,15 @@ export default function DirectorRoleSelector({ world, profile, onChange, onReady
   const selection = saved?.definitionId === definition.id && saved.version === definition.version ? saved : { definitionId: definition.id, version: definition.version, mode: 'custom' as const, startStageId: binding.startStageId };
   const choose = (value: string) => {
     const actor = definition.characters.find(character => character.id === value);
-    onChange({ ...profile, ...(actor ? { name: actor.name } : {}), directorRole: { ...selection, mode: actor ? 'original' : 'custom', actorId: actor?.id } });
+    const prevActor = selection.mode === 'original'
+      ? definition.characters.find(character => character.id === selection.actorId)
+      : undefined;
+    const nextNamePatch = actor
+      ? { name: actor.name }
+      : prevActor && profile.name === prevActor.name
+        ? { name: '' }
+        : {};
+    onChange({ ...profile, ...nextNamePatch, directorRole: { ...selection, mode: actor ? 'original' : 'custom', actorId: actor?.id } });
   };
   return <fieldset className="ritual-fieldset">
     <legend>主线身份与起点</legend>

@@ -32,7 +32,6 @@ const KIND_LABELS: Record<InstallTargetKind, string> = {
   module: '玩法模块',
   event: '事件包',
   npc: 'NPC 模板',
-  asset: '资产',
 };
 
 const AFTER_INSTALL_HINTS: Partial<Record<string, string>> = {
@@ -40,8 +39,6 @@ const AFTER_INSTALL_HINTS: Partial<Record<string, string>> = {
   gameplay_module: '装好后到「已安装」里点「世界与存档」，选择要启用的世界；那里也能应用到已有存档。随世界包一起装的模块已在那个世界启用。',
   event_pack: '事件包装好后默认停用，可在「已安装」里一键启用。',
   workflow_pack: '工作流包装好后默认停用，可在「已安装」里一键启用。',
-  adventure_pack: '冒险包作为事件卡出现，装好后默认停用，可在「已安装」里一键启用。',
-  visual_theme: '可在「已安装」里使用这个主题。',
   npc_template: '创建 NPC 时可以从模板导入。',
 };
 

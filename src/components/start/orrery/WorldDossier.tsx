@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
 BookOpen,Map,Flag,Users,Landmark,Scale,Layers,ChevronDown,MapPin,Clock,Cloud,Compass,Swords,
 Sparkles,Coins,CalendarDays,Hourglass,HeartHandshake,Zap,Network,Dices,Gauge,TrendingUp,Briefcase,
-Package,Activity,Puzzle,ShieldAlert,Ban,Timer,MapPinned,
+Package,Activity,Puzzle,ShieldAlert,Ban,MapPinned,
 } from 'lucide-react';
 import type { WorldDef,WorldBookEntryDef,WorldModule } from '../../../data/worlds-schema';
 import PlanarFrame from '../../../ui/planar/PlanarFrame';
@@ -12,6 +12,7 @@ import { buildMapViewModel } from '../../../domains/map/viewModel';
 import { mapConfigOf } from '../../../domains/map/config';
 import { LANDFORM_LABELS, THEME_LABELS } from '../../../domains/map/types';
 import MapView from '../../map/MapView';
+import { splitEraLabel } from '../../../time/timelines';
 import '../../../ui/screens/world-dossier.css';
 
 type ChapterKey = 'overview' | 'lore' | 'map' | 'factions' | 'npcs' | 'culture' | 'laws' | 'systems';
@@ -84,7 +85,6 @@ function OverviewChapter({ world }: { world: WorldDef }) {
     { icon: Clock, label: '时代', value: meta?.timePeriod },
     { icon: Cloud, label: '气候', value: meta?.atmosphere },
     { icon: ShieldAlert, label: '冲突', value: meta?.conflict },
-    { icon: Timer, label: '时长', value: meta?.estimatedPlaytime },
   ].filter(row => row.value);
   return (
     <>
@@ -93,6 +93,22 @@ function OverviewChapter({ world }: { world: WorldDef }) {
         <dl className="wd-coords">
           {coordinates.map(({ icon: Icon, label, value }) => <div key={label}><dt><Icon aria-hidden="true" />{label}</dt><dd>{value}</dd></div>)}
         </dl>
+      )}
+      {world.timelines && world.timelines.length > 0 && (
+        <Section icon={Hourglass} title="可选时间线">
+          <ol className="wd-eras">
+            {world.timelines.map(tl => (
+              <li key={tl.id} style={{ '--tl-accent': tl.accentColor ?? '#d4a84f' } as React.CSSProperties}>
+                <span className="wd-eras__medal" aria-hidden="true">{splitEraLabel(tl.eraLabel)[0]}</span>
+                <div>
+                  <header><b>{tl.name}</b><small>{tl.eraLabel}</small>{tl.recommended && <em>推荐起点</em>}</header>
+                  <p>{tl.subtitle}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className="wd-eras__note">纪元在「世界降临仪式」中选择，决定开局历法、星图界域、初始落点与主线起点。</p>
+        </Section>
       )}
       {highlights.length > 0 && (
         <Section icon={Sparkles} title="此界特色">
@@ -263,6 +279,12 @@ function moduleFigures(module: WorldModule): ReactNode {
     );
   }
   if (module.moduleId === 'map') {
+    const realms: Array<{ locations?: unknown[]; regions?: unknown[] }> = Array.isArray(config.realms) ? config.realms : [];
+    if (realms.length > 1) {
+      const locations = realms.reduce((sum, realm) => sum + (Array.isArray(realm.locations) ? realm.locations.length : 0), 0);
+      const regions = realms.reduce((sum, realm) => sum + (Array.isArray(realm.regions) ? realm.regions.length : 0), 0);
+      return <p className="wd-note">{realms.length} 界独立舆图 · {regions} 个大域 · {locations} 处地标</p>;
+    }
     const locations = Array.isArray(config.locations) ? config.locations.length : 0;
     const regions = Array.isArray(config.regions) ? config.regions.length : 0;
     return locations ? <p className="wd-note">{regions} 个地区 · {locations} 个地点 · 赶路消耗时间与补给</p> : null;
@@ -279,15 +301,17 @@ function moduleFigures(module: WorldModule): ReactNode {
   return null;
 }
 
-/** 地图章节：整张地图（全部已知），可切 2D / 3D 与缩放，不能编辑。 */
+/** 地图章节：整张地图（全部已知），可切界域、2D / 3D 与缩放，不能编辑。 */
 function MapChapter({ world }: { world: WorldDef }) {
-  const view = useMemo(() => buildMapViewModel(world, null, { atlas: true }), [world]);
+  const [realmId, setRealmId] = useState<string | undefined>(undefined);
+  const view = useMemo(() => buildMapViewModel(world, null, { atlas: true, realmId }), [world, realmId]);
   if (!view) return null;
   const start = view.config.locations.find(location => location.id === view.config.startLocationId);
+  const realmCount = view.realms?.length ?? 0;
   return (
     <div className="wd-map">
-      <div className="wd-map__stage"><MapView view={view} focusCurrent={false} allowFullscreen={false} /></div>
-      <p className="wd-note">{view.title} · {THEME_LABELS[view.theme]} · {LANDFORM_LABELS[view.config.landform]} · {view.config.regions.length} 个地区、{view.config.locations.length} 个地点{start ? ` · 开局在「${start.name}」` : ''}</p>
+      <div className="wd-map__stage"><MapView view={view} focusCurrent={false} allowFullscreen={false} onRealmChange={setRealmId} /></div>
+      <p className="wd-note">{view.title} · {THEME_LABELS[view.theme]} · {LANDFORM_LABELS[view.config.landform]}{realmCount > 1 ? ` · 共 ${realmCount} 界` : ''} · {view.config.regions.length} 个地区、{view.config.locations.length} 个地点{start ? ` · 起点「${start.name}」` : ''}</p>
     </div>
   );
 }
@@ -322,7 +346,10 @@ export default function WorldDossier({ world }: { world: WorldDef }) {
     const modules = (world.modules ?? []).filter(module => module.enabled);
     const hasOverview = count('setting') > 0 || count('highlights') > 0;
     const hasLaws = ['rules', 'economy', 'events', 'relationships'].some(type => count(type) > 0);
-    const mapLocations = mapConfigOf(world)?.locations.length ?? 0;
+    const mapCfg = mapConfigOf(world);
+    const mapLocations = mapCfg?.realms && mapCfg.realms.length > 1
+      ? mapCfg.realms.reduce((sum, realm) => sum + realm.locations.length, 0)
+      : (mapCfg?.locations.length ?? 0);
     const list: Array<Chapter | false> = [
       hasOverview && { key: 'overview', label: '概览', icon: BookOpen, render: () => <OverviewChapter world={world} /> },
       lore.length > 0 && { key: 'lore', label: '地理', icon: Map, count: lore.length, render: () => <Folios entries={asFolios(lore, '地点')} /> },

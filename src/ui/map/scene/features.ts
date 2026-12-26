@@ -95,7 +95,7 @@ export interface FeatureSceneContext {
 const ROAD_COLORS: Record<MapTheme, Record<string, string>> = {
   modern: { highway: '#f4c45f', major: '#fbfbf8', street: '#f2f1ec', path: '#c9b590' },
   ancient: { highway: '#7a5532', major: '#7a5532', street: '#8a6a45', path: '#8a6a45' },
-  scifi: { highway: '#3ee8ff', major: '#7fd8ff', street: '#4f8fb8', path: '#4f8fb8' },
+  scifi: { highway: '#7fd4dc', major: '#a3d4de', street: '#4f8fb8', path: '#4f8fb8' },
 };
 
 export function buildFeatureMeshes(context: FeatureSceneContext): Group {
@@ -177,7 +177,7 @@ export function buildFeatureMeshes(context: FeatureSceneContext): Group {
       return new MeshStandardMaterial({ ...base, color, ...(theme === 'scifi' ? { emissive: new Color(color), emissiveIntensity: 0.8 } : {}), ...(theme === 'ancient' ? { transparent: true, opacity: 0.75 } : {}) });
     }
     if (kind === 'metro') return new MeshStandardMaterial({ ...base, color: extra ?? '#7b61c9', transparent: true, opacity: 0.85 });
-    if (kind === 'rail') return new MeshStandardMaterial({ ...base, color: theme === 'scifi' ? '#e6ff4f' : '#8f959c' });
+    if (kind === 'rail') return new MeshStandardMaterial({ ...base, color: theme === 'scifi' ? '#f4dc9c' : '#8f959c' });
     return new MeshStandardMaterial({ ...base, color: theme === 'ancient' ? '#8c2f1c' : '#9a6fb0', transparent: true, opacity: extra === 'region' ? 0.45 : 0.7 });
   };
   for (const [key, data] of strips) {

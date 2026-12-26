@@ -1,41 +1,73 @@
-> 本文档对应 `PROJECT_FUNCTIONAL_SPEC.md` §3。实际实现以 `src/worldbook/`、`src/data/worlds-schema.ts`、`src/engine/worldPersonality.ts` 为准。
-> 总索引见仓库根目录的 `PROJECT_FUNCTIONAL_SPEC.md`（相对本文件为 `../../PROJECT_FUNCTIONAL_SPEC.md`）。
-
 # 3、世界书系统
 
-## 3.1 Canonical 世界来源
+本节对应 [项目功能规格](../../PROJECT_FUNCTIONAL_SPEC.md) 第 3 节。字段语义参考 [SillyTavern 世界书说明](https://docs.sillytavern.app/usage/core-concepts/worldinfo/)。本项目用玩家档案定位角色区，用成功生成正文的回合计时。
 
-当前世界叙事条目统一存放于 `WorldDef.worldBookEntries`。`applyWorld()` 切换世界时先清除上一世界的临时条目，再将当前世界的 `worldBookEntries` 转成运行时 `WorldInfoEntry` 注入管理器。
+## 3.1 编辑和挂载
 
-历史 `WorldDef.entryId` 模式已从当前基线移除；运行时不再同时维护“全局条目 ID + 嵌入式条目”两条世界加载路径。
+进入游戏后打开「世界书 → 编辑」。保存前的修改只存在于编辑器里，保存后从下次生成起生效。
 
-主要文件：
-
-| 文件 | 职责 |
+| 页面 | 可做的事 |
 |---|---|
-| `src/worldbook/worldInfoEngine.ts` | 关键词扫描、递归、概率、分组、注入顺序；`WI_DEFAULT_SCAN_DEPTH = 4`（`:25`）、`WI_MAX_RECURSION_STEPS = 10`（`:26`） |
-| `src/worldbook/index.ts` | WorldBookManager、定义→运行时条目转换 |
-| `src/worldbook/npcWorldbook.ts` | NPC 世界书生成 + `shouldSuppressCharacterWorldBookEntry`（`:465`，人物书去重） |
-| `src/engine/worldPersonality.ts` | 将选中世界的 `worldBookEntries` 注入管理器 |
-| `src/utils/worldBookImport.ts` | SillyTavern/角色卡等外部世界书格式导入（`parseWorldBookImport`，`:226`） |
+| 条目 | 选择主书或附加书，搜索标题、正文、分组和关键词，筛选上轮命中、常驻、触发式或禁用条目。每页 40 条，标题旁显示原文估算用量。 |
+| 扫描设置 | 限制全部书的总用量及当前世界主书的用量，调整扫描深度、递归、回查和本地向量检索。 |
+| 附加书 | 添加独立 JSON，选择全部世界、当前世界、当前角色、当前存档或停用，配置单书预算。 |
+| 命中记录 | 查看最近一次成功正文的命中途径、用量和跳过原因。修改设置不会重算旧记录。 |
 
-> 遗留：`src/worldbook/index.ts:172` 仍保留 `parseWorldBook(cardData)`，读取角色卡的 `cardData.data.character_book`。该函数当前**无任何调用方**（实际导入路径统一走 `src/utils/worldBookImport.ts` 的 `parseWorldBookImport`），属历史兼容面，新代码不应再使用。
+主书来源是 `WorldDef.worldBookEntries`。切换世界时，`applyWorld()` 清除旧世界条目并载入新主书。附加书只在扫描时叠加，各书独立编号。角色范围按世界和玩家姓名识别，存档范围按世界和存档 ID 识别。附加书和扫描设置保存在本机浏览器中，迁移设备时需单独导出并重新挂载。
 
-注入位置枚举 `world_info_position`（`worldInfoEngine.ts:15-23`）有 7 个值（before / after / ANTop / ANBottom / atDepth / EMTop / EMBottom），但本应用只保留 3 个落位：`normalizeEntryPosition()`（`index.ts:24-34`）把数值 `0` 映射 `before_char`、`4` 映射 `at_depth`，其余（含 AN/EM 四个槽位）一律降级为 `after_char`（`index.ts:22` 注释已声明「本应用无对应槽，落到 after_char」）。
+- 「条目 → 导入」会合并到选中的书。原生 `worldBookEntries` 按 UID 替换，外部条目重新编号后追加。合并保留目标书的预算。
+- 「附加书 → 添加独立世界书」保留文件的单书预算。默认挂到当前存档，尚无存档时挂到当前世界。
+- 支持条目数组、`entries` 字典及角色卡的 `character_book`。读取顶层与 `extensions` 中的常用酒馆字段，支持数字位置与身份、蛇形和驼峰命名。书级 `scan_depth` 和关闭递归的配置用作条目缺省值。
 
-## 3.2 扫描语义
+## 3.2 预算与优先级
 
-`scanWorldInfo()` 的核心规则：
+总预算默认 **4,096 token**。可填写固定上限或上下文比例，两项都填时取较小值。计算比例时取 API 与预设中已配置的较小上下文。上下文未知时使用固定上限或默认值。单书上限留空则仅受总预算约束。
 
-1. `disable === true` 或 `enabled === false` 跳过。
-2. `constant === true` 的条目无条件激活。
-3. 非常驻条目必须有主关键词并命中。
-4. `selective === true` 时再应用次级关键词逻辑。
-5. `useProbability === true` 时应用概率门控。
-6. `excludeRecursion` 控制后续递归参与；`preventRecursion` 终止递归链。
-7. 同组条目通过分组裁决选出赢家，最终按发送顺序排序。
-8. 字符（NPC）世界书条目在命中后还需过 `suppressCharacterEntry` 去重——`scanAndBuildInjection()` 默认挂 `shouldSuppressCharacterWorldBookEntry`（`src/worldbook/index.ts:364-365`，实现在 `src/worldbook/npcWorldbook.ts:465`，判定点 `src/worldbook/worldInfoEngine.ts:439`），避免已在场的 NPC 被重复叙述。
+1. 先筛选本次可激活的条目并裁决互斥组。同批候选优先保留粘滞中的条目，其次是常驻，再按 `order` 从高到低选择。
+2. 每条独立展开宏，再按展开后的正文计费。未入选条目的宏写入不会影响其他条目。超额整条跳过，剩余额度仍可接纳较短的候选。未注入的候选不能启动计时或带出下游条目。
+3. `ignoreBudget` 同时豁免总预算和单书上限，消耗在命中记录里单列。固定上限为 0 时仍会注入豁免条目。
+4. 所有槽位共享预算。同槽位和深度按 `order` 从低到高发送。变量提取请求单独对主书中启用的 `[mvu_update]` 规则计费。
 
-## 3.3 外部兼容边界
+估算时每 4 个 ASCII 字符约算 1 token，每个非 ASCII 代码单元算 1 token，并为分隔符或独立消息预留开销。这一上限仅覆盖世界书。预设、历史、快照、模型分词差异和豁免条目还会影响请求总长度。
 
-`src/utils/worldBookImport.ts` 中的 `id / uid / entryId` 等名称属于**外部世界书条目字段别名**，与已移除的 `WorldDef.entryId` 不是一回事。外部格式可以继续兼容，但转换后项目内部只消费 `WorldBookEntryDef[]`。
+## 3.3 触发、递归和计时
+
+- 默认扫描最近 4 条非空消息，包含本轮输入一次。跳过空占位和未完成回复，历史助手消息取可用于提示的正文。条目可指定独立深度，0 表示不读聊天内容。
+- 主词命中任一即可。可启用次级条件、排除词、区分大小写、全词匹配和正则。常驻跳过主词与次级条件。显式关闭概率时忽略概率数值，旧条目只有概率数值时自动启用。同一回合每条最多抽一次。
+- 同组取一条，可启用按权重抽取。人物书仅在实际发送的快照中已有同名在场 NPC 时去重。普通关键词条目、离场人物和被裁掉的人物仍可命中。
+- 默认最多扫描 10 次（含首次），设为 1 可停止递归。最少激活条数默认 0，设置后若命中不足，会逐条向前回查，默认最多 100 条消息。回查仍遵守独立深度、概率、分组和预算。
+
+| 递归选项 | 作用 |
+|---|---|
+| `excludeRecursion` | 本条不接受其他条目唤起，直接命中后仍可向下触发。 |
+| `preventRecursion` | 本条正文不触发下游。同轮其他条目可以继续递归。 |
+| `delayUntilRecursion` | 只参加递归扫描。数字指定分批参与递归的先后层级。 |
+
+内置书的百科正文会互相提及大量专名，因此默认开启「不触发其他条目」。旧内置副本仅对编号、标题和正文与内置原条目一致且未配置递归选项的条目补此默认值。自行编写和外部导入的条目沿用各自的配置。
+
+`delay` 跳过开局前 N 轮。粘滞 `sticky` 含首次命中轮，结束后进入 `cooldown`。例如第 2 轮首次命中、粘滞 3 轮、冷却 2 轮，则第 2 至 4 轮生效，第 5 和 6 轮冷却，第 7 轮可重新触发。计时与命中记录随成功回复写入 `ChatMessage.worldBook`，回滚和读档从保留的回复恢复。旧存档按历史有效回复估算轮次。
+
+本地向量触发默认关闭。需在记忆设置中安装本地模型，同时启用全局向量触发和条目的「允许向量命中」。默认取相似度不低于 0.7 的前 3 个候选，使用本轮输入末尾和条目标题加正文开头各最多 1,024 个字符。语义命中可替代主词，仍需通过其他条件。模型不可用时保留关键词触发，命中记录中给出提示。
+
+## 3.4 提示词位置
+
+| 导入位置 | 发送位置 |
+|---|---|
+| 0 / 1 · `before_char` / `after_char` | 分别位于玩家档案 `PlayerProfile` 前后。 |
+| 2 / 3 · `ANTop` / `ANBottom` | 包围预设的 `authorsNote` 或 `authorNote`，无该槽位时包围剧情导演指导。 |
+| 5 / 6 · `EMTop` / `EMBottom` | 包围预设的 `dialogueExamples` 或 `exampleMessages`，无该槽位时依次放在角色区之后。 |
+| 4 · `at_depth` | 相对包含本轮输入的原始消息列表定位。0 在末尾，1 在本轮输入前，超出历史时放到最前。可指定 `system`、`user` 或 `assistant`。 |
+
+深度条目不加世界书标签。同一深度的多条注入不会推移其他条目的位置。发给服务商之前仍会应用该协议的角色兼容规则，例如 DeepSeek 原生适配会转换中间的系统消息。
+
+## 3.5 实现与验证
+
+| 源码 | 职责 |
+|---|---|
+| `src/utils/worldBookImport.ts`、`src/worldbook/positions.ts` | 导入、合并、位置及角色归一化 |
+| `src/worldbook/index.ts`、`library.ts`、`vectorTrigger.ts` | 主书管理、附加书范围和本地检索 |
+| `src/worldbook/worldInfoEngine.ts`、`budget.ts`、`npcWorldbook.ts` | 扫描、裁决、计时、预算及人物去重 |
+| `src/engine/turn/worldBook.ts`、`src/engine/promptAssembler.ts`、`src/engine/useGameEngine.ts` | 读取上轮记录、展开宏、注入和成功后提交 |
+| `src/components/game/panels/InGameWorldBookEditor.tsx` | 编辑、保存、切换附加书与查看命中记录 |
+
+运行 `bun test src/worldbook src/engine/turn/worldBook.test.ts src/utils/worldBookImport.test.ts src/api/client.test.ts` 可检查扫描器、文件导入、预设组合和请求适配。

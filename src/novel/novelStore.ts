@@ -16,21 +16,29 @@ import type {
   NovelArchiveRecord, NovelOverviewCheckpoint,
 } from './types';
 import { applyGeneratedMaterial } from './materialDocument';
-import { hashNovelText } from './segmentation';
 import { beginNovelPaidProductDeletion, assertNovelPaidProductEpoch, novelPaidProductEpoch, releaseNovelPaidProducts, retainNovelPaidProducts, validateNovelPaidProduct, listNovelPaidProducts, type NovelPaidProduct } from './paidProducts';
 
-type StoredNovelDataset = Omit<NovelDataset, 'chapters' | 'segments'> & {
-  /** Legacy prototype records may still contain embedded children. */
+type StoredNovelDataset = Omit<NovelDataset, 'chapters' | 'segments' | 'staticMaterial'> & {
+  /** Legacy prototype records may still contain embedded children or staticMaterial. */
+  staticMaterial?: NovelDataset['staticMaterial'];
   chapters?: NovelChapter[];
   segments?: NovelSegment[];
+  /** Internal persisted source-identity hash; stripped before returning to callers. */
+  _sourceIdentity?: string;
 };
+
+function stripInternalHeader<T extends { _sourceIdentity?: string }>(value: T): Omit<T, '_sourceIdentity'> {
+  if (!Object.hasOwn(value, '_sourceIdentity')) return value;
+  const { _sourceIdentity: _ignored, ...rest } = value;
+  return rest;
+}
 
 function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
 function withDatasetId<T extends { datasetId?: string }>(item: T, datasetId: string): T & { datasetId: string } {
-  return { ...clone(item), datasetId };
+  return item.datasetId === datasetId ? (item as T & { datasetId: string }) : { ...item, datasetId };
 }
 
 async function getByDataset<T>(storeName: string, datasetId: string): Promise<T[]> {
@@ -39,7 +47,7 @@ async function getByDataset<T>(storeName: string, datasetId: string): Promise<T[
   const tx = db.transaction(storeName, 'readonly');
   const values = await tx.store.index('datasetId').getAll(datasetId) as T[];
   await tx.done;
-  return values.map(clone);
+  return values;
 }
 
 async function replaceDatasetChildren<T extends { id: string; datasetId?: string }>(
@@ -76,21 +84,23 @@ export async function listNovelJobs(datasetId: string): Promise<NovelAnalysisJob
 }
 
 async function rehydrateDataset(stored: StoredNovelDataset): Promise<NovelDataset> {
-  const [partitionedChapters, partitionedSegments] = await Promise.all([
+  const db = await getDB();
+  const [partitionedChapters, partitionedSegments, source, material] = await Promise.all([
     listNovelChapters(stored.id),
     listNovelSegments(stored.id),
+    db.get(NOVEL_SOURCES_STORE, stored.id),
+    db.get(NOVEL_MATERIALS_STORE, stored.id),
   ]);
   const chapters = partitionedChapters.length > 0 ? partitionedChapters : (stored.chapters ?? []);
   const segments = partitionedSegments.length > 0 ? partitionedSegments : (stored.segments ?? []);
-  const source = await (await getDB()).get(NOVEL_SOURCES_STORE, stored.id);
-  const material = await (await getDB()).get(NOVEL_MATERIALS_STORE, stored.id);
-  return clone({ ...stored, ...(material ?? {}), ...(source ? { rawText: source.rawText } : {}), staticMaterial: material?.staticMaterial ?? stored.staticMaterial ?? {}, chapters, segments } as NovelDataset);
+  const clean = stripInternalHeader(stored);
+  return { ...clean, ...(material ?? {}), ...(source ? { rawText: source.rawText } : {}), staticMaterial: material?.staticMaterial ?? clean.staticMaterial ?? {}, chapters, segments } as NovelDataset;
 }
 
 export async function listNovelDatasets(): Promise<NovelDataset[]> {
   const db = await getDB();
   const values = await db.getAll(NOVEL_DATASETS_STORE) as StoredNovelDataset[];
-  const datasets = values.map(value => ({ ...value, rawText: undefined,
+  const datasets = values.map(value => ({ ...stripInternalHeader(value), rawText: undefined,
     chapterCount: value.chapterCount ?? value.chapters?.length ?? 0,
     segmentCount: value.segmentCount ?? value.segments?.length ?? 0,
     chapters: [], segments: [], staticMaterial: {}, overviewCheckpoints: undefined,
@@ -115,9 +125,11 @@ export async function getNovelRuntimeWindow(id: string, cursor = 0): Promise<Nov
   const range = IDBKeyRange.bound([id, Math.max(0, index - 1)], [id, index + 1]);
   const partitioned = await db.getAllFromIndex(NOVEL_SEGMENTS_STORE, 'datasetId_index', range) as NovelSegment[];
   const segments = partitioned.length ? partitioned : (stored.segments ?? []).filter(segment => Math.abs(segment.index - index) <= 1);
-  const { rawText: _rawText, chapters: _chapters, segments: _segments, ...header } = stored;
+  const { rawText: _rawText, chapters: _chapters, segments: _segments, _sourceIdentity: _ignored, ...header } = stored;
   return {
-    ...header, chapters: [],
+    ...header,
+    staticMaterial: header.staticMaterial ?? {},
+    chapters: [],
     segments: segments.map(segment => {
       const { sourceText: _source, evidenceNotes: _notes, ...analysis } = segment;
       return analysis;
@@ -125,11 +137,13 @@ export async function getNovelRuntimeWindow(id: string, cursor = 0): Promise<Nov
   };
 }
 
-function datasetHeader(dataset: NovelDataset) {
+function datasetHeader(dataset: NovelDataset, sourceIdentity?: string): StoredNovelDataset {
   const now = Date.now();
-  const { chapters: _chapters, segments: _segments, rawText: _rawText, staticMaterial: _material, legacyStaticMaterial: _legacy, materialDocument: _document, overviewCheckpoints: _checkpoints, ...header } = dataset;
+  const { chapters: _chapters, segments: _segments, rawText: _rawText, staticMaterial: _material, legacyStaticMaterial: _legacy, materialDocument: _document, overviewCheckpoints: _checkpoints, _sourceIdentity: _ignored, ...header } = dataset as NovelDataset & { _sourceIdentity?: string };
+  const identity = sourceIdentity ?? (dataset.chapters.length > 0 || (dataset.chapterCount ?? 0) === 0 ? novelAnalysisSourceIdentity(dataset) : undefined);
   return {
-    ...clone(header),
+    ...header,
+    ...(identity !== undefined ? { _sourceIdentity: identity } : {}),
     chapterCount: dataset.chapters.length,
     segmentCount: dataset.segments.length,
     completedSegmentCount: dataset.segments.filter(segment => segment.status === 'completed').length,
@@ -143,17 +157,69 @@ function datasetHeader(dataset: NovelDataset) {
 
 export async function saveNovelDatasetHeader(dataset: NovelDataset, options: { includeMaterial?: boolean } = {}): Promise<void> {
   const tx = (await getDB()).transaction([NOVEL_DATASETS_STORE, NOVEL_MATERIALS_STORE], 'readwrite');
-  await tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset));
-  if (options.includeMaterial !== false) await tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: clone(dataset.staticMaterial), materialDocument: dataset.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints });
+  let preservedIdentity: string | undefined;
+  if (dataset.chapters.length === 0 && (dataset.chapterCount ?? 0) > 0) {
+    const existing = await tx.objectStore(NOVEL_DATASETS_STORE).get(dataset.id) as StoredNovelDataset | undefined;
+    preservedIdentity = existing?._sourceIdentity;
+  }
+  await tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset, preservedIdentity));
+  if (options.includeMaterial !== false) await tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: dataset.staticMaterial, materialDocument: dataset.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints });
   await tx.done;
+}
+
+function fnvUpdate(hash: number, value: string): number {
+  let h = hash;
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h;
+}
+
+function fnvUpdateField(hash: number, value: string | number | boolean | null | undefined): number {
+  if (value === undefined) return fnvUpdate(hash, 'u|');
+  if (value === null) return fnvUpdate(hash, '0|');
+  const type = typeof value;
+  if (type === 'boolean') return fnvUpdate(hash, value ? 'b1|' : 'b0|');
+  if (type === 'number') return fnvUpdate(fnvUpdate(hash, 'n'), `${String(value)}|`);
+  const str = value as string;
+  return fnvUpdate(fnvUpdate(fnvUpdate(hash, `s${str.length}:`), str), '|');
 }
 
 /** Analysis owns results; authors own source, title and overrides. */
 export function novelAnalysisSourceIdentity(dataset: NovelDataset): string {
-  return hashNovelText(JSON.stringify([dataset.sourceVersion, dataset.rawText,
-    dataset.chapters.map(c => [c.id, c.index, c.title, c.content, c.included, c.startOffset, c.endOffset]),
-    dataset.taskPreparation ? [dataset.taskPreparation.mode, dataset.taskPreparation.startChapterIndex, dataset.taskPreparation.endChapterIndex] : null,
-    dataset.segments.map(s => [s.id, s.index, s.title, s.chapterIds, s.sourceText, s.inputHash])]));
+  let h = 0x811c9dc5;
+  h = fnvUpdateField(h, dataset.sourceVersion);
+  h = fnvUpdateField(h, dataset.rawText);
+  h = fnvUpdate(h, `C${dataset.chapters.length}|`);
+  for (const c of dataset.chapters) {
+    h = fnvUpdateField(h, c.id);
+    h = fnvUpdateField(h, c.index);
+    h = fnvUpdateField(h, c.title);
+    h = fnvUpdateField(h, c.content);
+    h = fnvUpdateField(h, c.included);
+    h = fnvUpdateField(h, c.startOffset);
+    h = fnvUpdateField(h, c.endOffset);
+  }
+  if (dataset.taskPreparation) {
+    h = fnvUpdate(h, 'T|');
+    h = fnvUpdateField(h, dataset.taskPreparation.mode);
+    h = fnvUpdateField(h, dataset.taskPreparation.startChapterIndex);
+    h = fnvUpdateField(h, dataset.taskPreparation.endChapterIndex);
+  } else {
+    h = fnvUpdate(h, '0|');
+  }
+  h = fnvUpdate(h, `S${dataset.segments.length}|`);
+  for (const s of dataset.segments) {
+    h = fnvUpdateField(h, s.id);
+    h = fnvUpdateField(h, s.index);
+    h = fnvUpdateField(h, s.title);
+    h = fnvUpdate(h, `A${s.chapterIds.length}|`);
+    for (const id of s.chapterIds) h = fnvUpdateField(h, id);
+    h = fnvUpdateField(h, s.sourceText);
+    h = fnvUpdateField(h, s.inputHash);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 export async function saveNovelAnalysisResult(dataset: NovelDataset, sourceIdentity: string,
@@ -161,31 +227,54 @@ export async function saveNovelAnalysisResult(dataset: NovelDataset, sourceIdent
   options.signal?.throwIfAborted();
   const tx = (await getDB()).transaction([NOVEL_DATASETS_STORE, NOVEL_MATERIALS_STORE, NOVEL_SOURCES_STORE, NOVEL_CHAPTERS_STORE, NOVEL_SEGMENTS_STORE, NOVEL_ARCHIVES_STORE], 'readwrite');
   try {
-    const previous = await tx.objectStore(NOVEL_DATASETS_STORE).get(dataset.id) as StoredNovelDataset | undefined;
-    const chapters = await tx.objectStore(NOVEL_CHAPTERS_STORE).index('datasetId').getAll(dataset.id) as NovelChapter[];
-    const segments = await tx.objectStore(NOVEL_SEGMENTS_STORE).index('datasetId').getAll(dataset.id) as NovelSegment[];
-    const source = await tx.objectStore(NOVEL_SOURCES_STORE).get(dataset.id);
-    const material = await tx.objectStore(NOVEL_MATERIALS_STORE).get(dataset.id);
-    const current = previous && { ...previous, ...(material ?? {}), rawText: source?.rawText ?? previous.rawText,
-      chapters: (chapters.length ? chapters : previous.chapters ?? []).sort((a, b) => a.index - b.index),
-      segments: (segments.length ? segments : previous.segments ?? []).sort((a: NovelSegment, b: NovelSegment) => a.index - b.index) } as NovelDataset;
+    const [previous, material] = await Promise.all([
+      tx.objectStore(NOVEL_DATASETS_STORE).get(dataset.id) as Promise<StoredNovelDataset | undefined>,
+      tx.objectStore(NOVEL_MATERIALS_STORE).get(dataset.id),
+    ]);
     options.signal?.throwIfAborted();
-    if (!current || novelAnalysisSourceIdentity(current) !== sourceIdentity) throw new Error('小说原文或处理范围已修改，旧任务没有覆盖新资料');
+    let current: NovelDataset | undefined;
+    if (previous && typeof previous._sourceIdentity === 'string') {
+      if (previous._sourceIdentity !== sourceIdentity) throw new Error('小说原文或处理范围已修改，旧任务没有覆盖新资料');
+      const cleanPrevious = stripInternalHeader(previous);
+      current = { ...cleanPrevious, ...(material ?? {}), rawText: dataset.rawText,
+        chapters: dataset.chapters, segments: dataset.segments,
+        staticMaterial: material?.staticMaterial ?? cleanPrevious.staticMaterial ?? {} } as NovelDataset;
+    } else if (previous) {
+      const [chapters, segments, source] = await Promise.all([
+        tx.objectStore(NOVEL_CHAPTERS_STORE).index('datasetId').getAll(dataset.id) as Promise<NovelChapter[]>,
+        tx.objectStore(NOVEL_SEGMENTS_STORE).index('datasetId').getAll(dataset.id) as Promise<NovelSegment[]>,
+        tx.objectStore(NOVEL_SOURCES_STORE).get(dataset.id),
+      ]);
+      options.signal?.throwIfAborted();
+      const cleanPrevious = stripInternalHeader(previous);
+      current = { ...cleanPrevious, ...(material ?? {}), rawText: source?.rawText ?? cleanPrevious.rawText,
+        staticMaterial: material?.staticMaterial ?? cleanPrevious.staticMaterial ?? {},
+        chapters: (chapters.length ? chapters : cleanPrevious.chapters ?? []).sort((a, b) => a.index - b.index),
+        segments: (segments.length ? segments : cleanPrevious.segments ?? []).sort((a: NovelSegment, b: NovelSegment) => a.index - b.index) } as NovelDataset;
+      if (novelAnalysisSourceIdentity(current) !== sourceIdentity) throw new Error('小说原文或处理范围已修改，旧任务没有覆盖新资料');
+    }
+    if (!current) throw new Error('小说原文或处理范围已修改，旧任务没有覆盖新资料');
     const next = options.generatedMaterial ? applyGeneratedMaterial(current, options.generatedMaterial) : current;
     const { analysisStatus, analysisVersion, coverage, staticCoverage, overviewInputHash, overviewError, preparation } = dataset;
     const accepted = { ...next, analysisStatus, analysisVersion, coverage, staticCoverage, overviewInputHash, overviewError, preparation, updatedAt: Date.now() };
+    const writes: Promise<unknown>[] = [];
     if (options.segment) {
-      await tx.objectStore(NOVEL_SEGMENTS_STORE).put(clone(options.segment));
-      accepted.segments = accepted.segments.map(s => s.id === options.segment!.id ? clone(options.segment!) : s);
+      const segment = withDatasetId(options.segment, dataset.id);
+      writes.push(tx.objectStore(NOVEL_SEGMENTS_STORE).put(segment));
+      accepted.segments = accepted.segments.map(s => s.id === options.segment!.id ? segment : s);
     }
     if (options.archives) {
       const store = tx.objectStore(NOVEL_ARCHIVES_STORE);
-      for (const key of await store.index('datasetId').getAllKeys(dataset.id)) await store.delete(key);
-      for (const row of options.archives) await store.put(withDatasetId(row, dataset.id));
+      const keys = await store.index('datasetId').getAllKeys(dataset.id);
+      writes.push(...keys.map(key => store.delete(key)));
+      writes.push(...options.archives.map(row => store.put(withDatasetId(row, dataset.id))));
     }
-    await tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(accepted));
-    if (options.generatedMaterial) await tx.objectStore(NOVEL_MATERIALS_STORE).put({ ...material, id: dataset.id,
-      staticMaterial: clone(next.staticMaterial), materialDocument: clone(next.materialDocument), legacyStaticMaterial: dataset.legacyStaticMaterial ?? next.legacyStaticMaterial });
+    writes.push(tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(accepted, sourceIdentity)));
+    if (options.generatedMaterial) {
+      writes.push(tx.objectStore(NOVEL_MATERIALS_STORE).put({ ...material, id: dataset.id,
+        staticMaterial: next.staticMaterial, materialDocument: next.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial ?? next.legacyStaticMaterial }));
+    }
+    await Promise.all(writes);
     await tx.done;
     // Parallel analysis lanes retain their own completed units, and the latest author fields.
     return { ...accepted, segments: dataset.segments };
@@ -198,14 +287,18 @@ export async function saveNovelAnalysisResult(dataset: NovelDataset, sourceIdent
 
 export async function saveNovelDataset(dataset: NovelDataset): Promise<void> {
   const tx = (await getDB()).transaction([NOVEL_DATASETS_STORE, NOVEL_MATERIALS_STORE, NOVEL_SOURCES_STORE, NOVEL_CHAPTERS_STORE, NOVEL_SEGMENTS_STORE], 'readwrite');
-  await tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset));
-  await tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: clone(dataset.staticMaterial), materialDocument: dataset.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints });
-  if (dataset.rawText !== undefined) await tx.objectStore(NOVEL_SOURCES_STORE).put({ id: dataset.id, rawText: dataset.rawText });
+  const writes: Promise<unknown>[] = [
+    tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset)),
+    tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: dataset.staticMaterial, materialDocument: dataset.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints }),
+  ];
+  if (dataset.rawText !== undefined) writes.push(tx.objectStore(NOVEL_SOURCES_STORE).put({ id: dataset.id, rawText: dataset.rawText }));
   for (const [name, rows] of [[NOVEL_CHAPTERS_STORE, dataset.chapters], [NOVEL_SEGMENTS_STORE, dataset.segments]] as const) {
     const store = tx.objectStore(name);
-    for (const key of await store.index('datasetId').getAllKeys(dataset.id)) await store.delete(key);
-    for (const row of rows) await store.put(withDatasetId(row, dataset.id));
+    const keys = await store.index('datasetId').getAllKeys(dataset.id);
+    writes.push(...keys.map(key => store.delete(key)));
+    writes.push(...rows.map(row => store.put(withDatasetId(row, dataset.id))));
   }
+  await Promise.all(writes);
   await tx.done;
 }
 
@@ -241,15 +334,19 @@ export async function restoreNovelRecoveryState(dataset: NovelDataset, jobs: Nov
       const stored = await tx.objectStore(NOVEL_CHECKPOINTS_STORE).get(product.id);
       if (stored && JSON.stringify(stored.value) !== JSON.stringify(product.value)) throw new Error('付费成果身份冲突，已有资料未修改');
     }
-    await tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset));
-    await tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: clone(dataset.staticMaterial), materialDocument: clone(dataset.materialDocument), legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints });
-    await tx.objectStore(NOVEL_SOURCES_STORE).put({ id: dataset.id, rawText: dataset.rawText });
+    const writes: Promise<unknown>[] = [
+      tx.objectStore(NOVEL_DATASETS_STORE).put(datasetHeader(dataset)),
+      tx.objectStore(NOVEL_MATERIALS_STORE).put({ id: dataset.id, staticMaterial: dataset.staticMaterial, materialDocument: dataset.materialDocument, legacyStaticMaterial: dataset.legacyStaticMaterial, overviewCheckpoints: dataset.overviewCheckpoints }),
+      tx.objectStore(NOVEL_SOURCES_STORE).put({ id: dataset.id, rawText: dataset.rawText }),
+    ];
     for (const [name, rows] of [[NOVEL_CHAPTERS_STORE, dataset.chapters], [NOVEL_SEGMENTS_STORE, dataset.segments], [NOVEL_JOBS_STORE, jobs], [NOVEL_CHUNKS_STORE, chunks], [NOVEL_ARCHIVES_STORE, []]] as const) {
       const store = tx.objectStore(name);
-      for (const key of await store.index('datasetId').getAllKeys(dataset.id)) await store.delete(key);
-      for (const row of rows) await store.put(withDatasetId(row, dataset.id));
+      const keys = await store.index('datasetId').getAllKeys(dataset.id);
+      writes.push(...keys.map(key => store.delete(key)));
+      writes.push(...rows.map(row => store.put(withDatasetId(row, dataset.id))));
     }
-    for (const product of products) await tx.objectStore(NOVEL_CHECKPOINTS_STORE).put(clone(product));
+    writes.push(...products.map(product => tx.objectStore(NOVEL_CHECKPOINTS_STORE).put(product)));
+    await Promise.all(writes);
     await tx.done;
     releaseNovelPaidProducts(products);
   } catch (error) {
@@ -263,16 +360,28 @@ export async function restoreNovelRecoveryState(dataset: NovelDataset, jobs: Nov
   }
 }
 
+async function invalidateSourceIdentity(tx: { objectStore: (name: string) => any }, datasetId: string): Promise<void> {
+  const headerStore = tx.objectStore(NOVEL_DATASETS_STORE);
+  const existing = await headerStore.get(datasetId) as StoredNovelDataset | undefined;
+  if (existing && Object.hasOwn(existing, '_sourceIdentity')) {
+    await headerStore.put(stripInternalHeader(existing));
+  }
+}
+
 export async function saveNovelChapter(chapter: NovelChapter): Promise<void> {
   if (!chapter.datasetId) throw new Error('保存小说章节失败：缺少 datasetId');
-  const db = await getDB();
-  await db.put(NOVEL_CHAPTERS_STORE, clone(chapter));
+  const tx = (await getDB()).transaction([NOVEL_CHAPTERS_STORE, NOVEL_DATASETS_STORE], 'readwrite');
+  await tx.objectStore(NOVEL_CHAPTERS_STORE).put(chapter);
+  await invalidateSourceIdentity(tx, chapter.datasetId);
+  await tx.done;
 }
 
 export async function saveNovelSegment(segment: NovelSegment): Promise<void> {
   if (!segment.datasetId) throw new Error('保存小说分段失败：缺少 datasetId');
-  const db = await getDB();
-  await db.put(NOVEL_SEGMENTS_STORE, clone(segment));
+  const tx = (await getDB()).transaction([NOVEL_SEGMENTS_STORE, NOVEL_DATASETS_STORE], 'readwrite');
+  await tx.objectStore(NOVEL_SEGMENTS_STORE).put(segment);
+  await invalidateSourceIdentity(tx, segment.datasetId);
+  await tx.done;
 }
 
 export async function saveNovelChunks(datasetId: string, chunks: NovelChunk[]): Promise<void> {

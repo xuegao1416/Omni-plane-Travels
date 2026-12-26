@@ -24,7 +24,7 @@
 }
 .novel-import-workbench, .novel-import-workbench * { box-sizing: border-box; }
 .novel-import-workbench [hidden] { display: none !important; }
-.novel-import-workbench__backdrop { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, rgba(var(--d-night-bg, 10, 14, 30), .7), rgba(var(--d-deep-bg, 1, 2, 6), .92)); backdrop-filter: blur(6px) saturate(.8); animation: pk-fade .25s var(--pk-ease); }
+.novel-import-workbench__backdrop { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, rgba(var(--d-night-bg, 10, 14, 30), .84), rgba(var(--d-deep-bg, 1, 2, 6), .95)); animation: pk-fade .25s var(--pk-ease); }
 .novel-import-workbench__frame { width: min(1220px, 100%); height: min(940px, calc(100dvh - 56px)); animation: pk-dialog-in .42s var(--pk-spring); }
 .novel-import-workbench__frame > .pk-frame__content { height: 100%; padding: calc(var(--pk-rail) + 6px); }
 .novel-import-workbench__layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -93,7 +93,7 @@
 .novel-workbench-steps strong { display: block; font: 600 14px/1.4 var(--pl-font-serif); letter-spacing: .06em; }
 .novel-workbench-steps small { display: block; margin-top: 4px; color: var(--pk-text-3); line-height: 1.5; font-size: 11px; }
 .novel-workbench-sidebar-note { padding: 18px 12px; font-size: 12px; line-height: 1.8; color: var(--pk-text-3); }
-.novel-import-workbench__body { min-width: 0; min-height: 0; overflow: auto; padding: 28px 34px; overscroll-behavior: contain; scroll-padding-top: 20px; }
+.novel-import-workbench__body { min-width: 0; min-height: 0; overflow: auto; padding: 28px 34px; overscroll-behavior: contain; scroll-padding-top: 20px; contain: layout style; }
 .novel-workbench-page-heading { margin-bottom: 22px; }
 .novel-workbench-page-heading > span { font: 600 11px/1 var(--pl-font-display); letter-spacing: .3em; color: rgba(var(--d-gold, 233, 207, 150), .82); text-transform: uppercase; }
 .novel-workbench-page-heading h3 { margin: 8px 0; font-size: 26px; background: linear-gradient(180deg, rgb(var(--d-ink-bg, 255, 250, 234)) 0%, rgb(var(--d-gold-bg, 242, 212, 142)) 46%, rgb(var(--d-brass-bg, 184, 141, 69)) 54%, rgb(var(--d-gold-bg, 240, 212, 149)) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 2px 0 rgba(var(--d-shade, 30, 18, 2), calc(.9 * var(--d-shade-k, 1)))); }

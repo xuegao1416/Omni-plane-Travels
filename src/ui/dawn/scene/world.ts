@@ -116,6 +116,8 @@ export interface World {
   setEnvironment(cube: Texture | null, pmrem: Texture | null): void;
   setCapture(on: boolean): void;
   applyQuality(settings: QualitySettings): void;
+  /** Bakes that may take a few frames; awaited before the first lighting pass. */
+  prepare?(): Promise<void>;
   dispose(): void;
 }
 

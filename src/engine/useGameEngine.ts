@@ -18,21 +18,21 @@ import { resolveRollbackTarget } from './rollbackTarget';
 import { eventBus, EVENTS } from './eventBus';
 import { v4 as uuid } from 'uuid';
 import type { WorldBookManager } from '../worldbook/index';
-import { sanitizeForContext } from './contextManager';
+import { getContextWindowRounds, sanitizeForContext } from './contextManager';
 import type { GameSave, PlayerProfile } from '../storage/db';
 import { optimizeSnapshots } from '../storage/db';
 import { loadWorldBook, applyWorld } from './worldPersonality';
 import { compactBuiltinCopy, findWorldDef, withBuiltinUpdates } from '../data/worldLoader';
-import { isProfessionModuleEnabled } from '../gameplay/profession/featureGate';
+import { isGraphicalCombatEnabled } from '../gameplay/worldFeatures';
 import type { WorldDef } from '../data/worlds-schema';
 import type { GameState } from '../schema/variables';
 import { directorReviews, getSimulationEngine, registerDirectorActions, restoreEngineState } from '../simulation/SimulationApi';
 import { resolveDirectorApiConfig } from '../director/apiConfig';
 import { buildEncounterContext } from './encounterContext';
-import { prepareGameplayState } from '../gameplay/statePreparation';
-import { canRollbackCombat, normalizeGameStateV3, synchronizeV3FeatureFlagsForWorld } from '../gameplay/protocols';
+import { createNewSessionManager } from './sessionInitialization';
+import { canRollbackCombat } from '../gameplay/protocols';
 import { PipelineExecutor, type PipelineResult } from './pipelineExecutor';
-import type { TurnSettlementInput } from './turnSettlement';
+import { recentTurnActivity, type TurnSettlementInput } from './turnSettlement';
 import { readTurnRecovery, recoverableMemoryContext, recoveryVersion, needsTurnRecovery,
   memoryRecoveryVersion as fingerprintMemory, matchesRecoveryVersion, matchesMemoryRecoveryVersion, type TurnRecovery } from './turnRecovery';
 import { TurnOperations, guardTurnMemory, detachTurnMemoryValue } from './turnSafety';
@@ -44,7 +44,8 @@ import { getNarrativeDecisionPromptSnapshot } from '../gameplay/narrativeDecisio
 import { usePresetStore } from '../stores/presetStore';
 import { STORAGE_KEYS } from '../config/storageKeys';
 import { useImageStore } from '../stores/imageStore';
-import { composeMainPrompt, formatSettledFacts, type WorldBookInjection } from './turn/prompt';
+import { buildMainGameplayContext, composeMainPrompt } from './turn/prompt';
+import { prepareWorldBookScan } from './turn/worldBook';
 import { beginTurn, settleTurnOnce } from './turn/lifecycle';
 import { announcePlayerCommand } from './turn/dispatch';
 import { runPlayerCommand, type PlayerCommandResult } from '../core/playerCommands';
@@ -53,9 +54,7 @@ import { useMemoryStore, slimMemoryRuntimeForSave } from '../memory/memoryStore'
 import { collectMemoryEntries } from '../memory/memoryCandidates';
 import { useSimulationStore } from '../stores/simulationStore';
 import { useSaveStore } from '../stores/saveStore';
-import { formatSnapshotForMainAI } from '../utils/npcHelpers';
 import type { MemoryPipelineContext } from '../memory/useMemorySystem';
-import { buildModuleContextProjection } from '../gameplay/moduleRuntime/contextRouter';
 import { memoryApiPort, resolvePreset } from '../api/presets';
 import { apiPresetStore } from '../stores/apiPresetStore';
 import { runCustomModuleTurnLifecycles } from '../custom-modules/engineBridge';
@@ -65,7 +64,7 @@ import {
   formatWorldClock,
   getTimeSystemFromWorld,
 } from '../time/worldClock';
-import { isCombatFeatureEnabled, isCombatInteractionPaused, isCombatSaveEnded, preserveCombatOwnedState } from '../gameplay/combatRuntime';
+import { isCombatInteractionPaused, isCombatSaveEnded, preserveCombatOwnedState } from '../gameplay/combatRuntime';
 import type { CombatCheckpointRestore } from '../gameplay/combatV2';
 import { constrainPreCombatNarrative } from '../gameplay/combatNarrativeBoundary';
 import { inferImmediateCombatEncounterRequest } from './variableExtraction';
@@ -76,12 +75,6 @@ import {
   executeMemoryWrite,
   executeMemorySummary,
   executeMemoryVector,
-  executeMemoryQueryRewrite,
-  executeMemoryRetrievePlan,
-  executeMemoryMultiRound,
-  executeMemoryRerank,
-  executeMemoryRetrieveFinalize,
-  executeMemoryCompile,
   executeMemoryPrepareForMain,
   buildMemoryBatchText,
 } from '../memory/memoryPipeline';
@@ -111,15 +104,11 @@ function buildMemoryTasks(
 ) {
   if (!memConfig.enabled) return undefined;
   return {
+    // 发送前检索（关键词召回、可选的语义召回、AI 检索规划与编译）在正文之前完成，结果用于本轮正文。
+    retrievePlan: withDegradationCheck(memCtx, '检索规划', () => executeMemoryPrepareForMain(memStore, memCtx)),
     write: async () => { await executeMemoryWrite(memStore, memCtx); },
     summary: async () => { await executeMemorySummary(memStore, memCtx); },
     vector: memConfig.vectorEnabled ? async () => { await executeMemoryVector(memStore, memCtx); } : undefined,
-    queryRewrite: withDegradationCheck(memCtx, '查询改写', () => executeMemoryQueryRewrite(memStore, memCtx)),
-    retrievePlan: withDegradationCheck(memCtx, '检索规划', () => executeMemoryRetrievePlan(memStore, memCtx)),
-    multiRound: withDegradationCheck(memCtx, '多轮补充', () => executeMemoryMultiRound(memStore, memCtx)),
-    rerank: withDegradationCheck(memCtx, '精排', () => executeMemoryRerank(memStore, memCtx)),
-    retrieveFinalize: async () => { await executeMemoryRetrieveFinalize(memStore, memCtx); },
-    compile: async () => { await executeMemoryCompile(memStore, memCtx); },
     debugLogger: (kind: string, message: string) => {
       memStore.appendWriteDebugLog({ kind: `error_${kind}`, message, timestamp: Date.now() });
     },
@@ -195,14 +184,15 @@ export function useGameEngine(
     for (const resolve of generationWaiters.current) resolve();
     generationWaiters.current.clear();
   }, []);
-  const varMgrRef = useRef(initialVarMgr || new VariableManager(undefined, undefined, getTimeSystemFromWorld(findWorldDef(selectedWorld))));
+  const managerRef = useRef(initialVarMgr);
+  if (!managerRef.current) managerRef.current = createNewSessionManager(findWorldDef(selectedWorld));
+  const varMgrRef = managerRef as React.RefObject<VariableManager>;
   if (!varMgrRef.current.getBoundWorld()) varMgrRef.current.bindWorld(findWorldDef(selectedWorld));
   const cancelRef = useRef<AbortController | null>(null);
   const operationsRef = useRef(new TurnOperations());
   const roundRef = useRef(0);
   const seqRef = useRef(0);  // 消息序号，单调递增
   const worldBookRef = useRef<WorldBookManager | null>(null);
-  const initializedRef = useRef(false);
   // 全局初始快照（参考项目的 initialSnapshot，用于回滚兜底）
   const initialSnapshotRef = useRef<unknown>(null);
   // 全局初始记忆快照（用于记忆系统回滚兜底）
@@ -215,18 +205,15 @@ export function useGameEngine(
   const onAutoSaveRef = useRef(onAutoSave);
   const selectedWorldRef = useRef(selectedWorld);
   const latestCommittedTurnIdRef = useRef('');
-  const activeWorldDefRef = useRef<WorldDef | undefined>(findWorldDef(selectedWorld));
-  const getActiveWorldDef = () => {
-    const worldId = selectedWorldRef.current;
-    return activeWorldDefRef.current?.id === worldId ? activeWorldDefRef.current : findWorldDef(worldId);
-  };
+  const getActiveWorldDef = () => findWorldDef(selectedWorldRef.current, varMgrRef.current.getBoundWorld());
   const saveLifecycleRef = useRef<'active' | 'ended'>('active');
   const isSaveReadOnly = () => saveLifecycleRef.current === 'ended' || isCombatSaveEnded(varMgrRef.current.getState());
   useEffect(() => { selectedWorldRef.current = selectedWorld; }, [selectedWorld]);
   useEffect(() => {
-    activeWorldDefRef.current = findWorldDef(selectedWorld);
-    varMgrRef.current.setWorldClockConfig(getTimeSystemFromWorld(findWorldDef(selectedWorld)));
-    if (varMgrRef.current.getBoundWorld()?.id !== selectedWorld) varMgrRef.current.bindWorld(findWorldDef(selectedWorld));
+    const world = getActiveWorldDef();
+    const activeTimelineId = varMgrRef.current.getState().世界?.当前时间线?.id;
+    varMgrRef.current.setWorldClockConfig(getTimeSystemFromWorld(world, activeTimelineId));
+    if (varMgrRef.current.getBoundWorld()?.id !== selectedWorld) varMgrRef.current.bindWorld(world);
   }, [selectedWorld]);
   // 存储最后一轮管线执行器实例（用于单步重试）
   const lastExecutorRef = useRef<PipelineExecutor | null>(null);
@@ -250,6 +237,12 @@ export function useGameEngine(
     settle?: (result: PipelineResult) => void;
     settlement?: TurnSettlementInput;
   } | null>(null);
+
+  // 变量返回的结构化遭遇优先于正文的本地推断。跟随回合保存、恢复，只有结算能触发战场。
+  const stageEncounter = (request: NonNullable<TurnSettlementInput['encounter']>) => {
+    const settlement = lastPipelineCtxRef.current?.settlement;
+    if (settlement && !settlement.done && !settlement.internalContinuation) settlement.encounter = request;
+  };
 
   const clearTurnRecovery = () => {
     operationsRef.current.invalidate();
@@ -374,24 +367,13 @@ export function useGameEngine(
 
   // 辅助：应用世界
   const applyWorldAndModules = useCallback((wb: WorldBookManager, worldId: string) => {
-    applyWorld(wb, worldId);
+    applyWorld(wb, worldId, varMgrRef.current.getBoundWorld());
   }, []);
 
   useEffect(() => {
-    loadWorldBook().then(wb => {
-      worldBookRef.current = wb;
-      if (wb && !initializedRef.current) {
-        initializedRef.current = true;
-        applyWorldAndModules(wb, selectedWorld);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    if (worldBookRef.current && initializedRef.current) {
-      applyWorldAndModules(worldBookRef.current, selectedWorld);
-    }
-  }, [selectedWorld]);
+    worldBookRef.current ??= loadWorldBook();
+    applyWorldAndModules(worldBookRef.current, selectedWorld);
+  }, [applyWorldAndModules, selectedWorld]);
 
   const addMessage = useCallback((msg: ChatMessage) => { setMessages(prev => [...prev, msg]); }, []);
   const removeMessage = useCallback((id: string) => {
@@ -652,7 +634,6 @@ export function useGameEngine(
     }
     clearTurnRecovery();
     saveLifecycleRef.current = save.lifecycle === 'ended' ? 'ended' : 'active';
-    activeWorldDefRef.current = saveWorldDef;
     selectedWorldRef.current = save.worldId;
     playerProfileRef.current = save.personalInfo ?? null;
     characterHistoryRef.current = save.characterHistory ?? '';
@@ -730,13 +711,14 @@ export function useGameEngine(
     if (generatingRef.current) throw new Error('请先停止当前回合，再恢复战斗检查点。');
     clearTurnRecovery();
     if (restore.gameState) {
-      varMgrRef.current = VariableManager.fromJSON({
-        state: restore.gameState,
-        saveId: saveId ?? localStorage.getItem(STORAGE_KEYS.ACTIVE_SAVE) ?? undefined,
+      const world = getActiveWorldDef();
+      varMgrRef.current = restoreGameplayManager({
+        gameState: restore.gameState,
+        id: saveId ?? localStorage.getItem(STORAGE_KEYS.ACTIVE_SAVE) ?? 'default',
         moduleStates: restore.moduleStates,
         moduleCheckpoints: restore.moduleCheckpoints,
-      }, getTimeSystemFromWorld(getActiveWorldDef()));
-      varMgrRef.current.bindWorld(getActiveWorldDef());
+        personalInfo: playerProfileRef.current ?? undefined,
+      }, world);
     }
     if (restore.messages) {
       setMessages(restore.messages);
@@ -813,6 +795,7 @@ export function useGameEngine(
     const memStoreForConfig = useMemoryStore.getState();
     pipelineConfig.memoryEnabled = memStoreForConfig.config.enabled;
     const executor = new PipelineExecutor(round, {
+      onEncounter: stageEncounter,
       onUpdate: () => {
         if (!ownsTurn()) return;
         const status = executor.getStatus();
@@ -855,6 +838,8 @@ export function useGameEngine(
       const memCtx = await buildMemoryContext(round, batchText, userText, recentContext, playerName, apiConfig);
       assertCurrent();
       memCtx.signal = controller.signal;
+      // 正文会带上这些轮次的原文；发送前召回把名额留给原文窗口之外的记忆。
+      memCtx.rawHistoryRounds = getContextWindowRounds(messagesRef.current, round);
 
       // 保存管线上下文（用于重试管线）
       lastPipelineCtxRef.current = { round, userText, aiMsgId, batchText, recentContext, playerName, manager, worldId, saveId, memCtx, pipelineConfig, apiConfig: { ...apiConfig } };
@@ -868,25 +853,12 @@ export function useGameEngine(
         console.warn('[玩法] 回合开始结算失败（不影响正文管线）:', simErr);
       }
 
-      // 正文生成前按本轮输入刷新记忆上下文；不再使用上一轮的检索结果回答当前问题。
-      if (memConfig.enabled) {
-        try {
-          await executeMemoryPrepareForMain(memStore, memCtx);
-        } catch (memoryPrepareError) {
-          assertCurrent();
-          console.warn('[记忆系统] 本轮发送前准备失败，正文将使用现有热态记忆:', memoryPrepareError);
-        }
-      }
+      // 本轮记忆由管线第一步「检索规划」在正文之前按本轮输入准备（见 DEFAULT_EXECUTION_ORDER）。
       assertCurrent();
 
       const combatWorld = getActiveWorldDef();
-      const graphicalCombatEnabled = !internalContinuation
-        && isCombatFeatureEnabled(varMgrRef.current.getState())
-        && combatWorld?.modules?.some(module => typeof module === 'string'
-          ? module === 'combat'
-          : module.moduleId === 'combat' && module.enabled) === true;
-      let boundaryEncounter: ReturnType<typeof inferImmediateCombatEncounterRequest>;
-      const applyCombatBoundary = (candidateText: string): string => {
+      const graphicalCombatEnabled = !internalContinuation && isGraphicalCombatEnabled(combatWorld, manager.getState());
+      const applyCombatBoundary = (candidateText: string, final = false): string => {
         if (!graphicalCombatEnabled || !candidateText.trim()) return candidateText;
         const bounded = constrainPreCombatNarrative(candidateText, userText);
         if (!bounded.triggered) return candidateText;
@@ -898,15 +870,15 @@ export function useGameEngine(
           { allowResolved: true },
         );
         if (!encounter) return candidateText;
-        boundaryEncounter = encounter;
-        if (lastPipelineCtxRef.current?.settlement) lastPipelineCtxRef.current.settlement.encounter = encounter;
+        if (final) stageEncounter(encounter);
         return bounded.text;
       };
       const settlement: TurnSettlementInput = { world: structuredClone(getActiveWorldDef()), narrativeDecisionRequest,
-        internalContinuation, protectedState: options.combatContinuation?.protectedState, mechanicalTickSettled, done: false };
+        internalContinuation, protectedState: options.combatContinuation?.protectedState, mechanicalTickSettled, done: false,
+        ...recentTurnActivity(messagesRef.current, aiMsgId) };
       const settle = (pipelineResult: PipelineResult) => {
         settleTurnOnce(manager, settlement, pipelineResult, { turnId: aiMsgId, round, userText },
-          { variableEnabled: pipelineConfig.variableEnabled, encounter: boundaryEncounter });
+          { variableEnabled: pipelineConfig.variableEnabled });
       };
       lastPipelineCtxRef.current!.settlement = settlement;
       lastPipelineCtxRef.current!.settle = settle;
@@ -937,30 +909,16 @@ export function useGameEngine(
           };
           // ── 构建系统提示词（v2.0 结构化预设 + 宏引擎） ──
           const worldDefForPrompt = getActiveWorldDef();
-          const clockConfigForPrompt = getTimeSystemFromWorld(worldDefForPrompt);
           const stateAtTurnStart = varMgrRef.current.getState();
+          const clockConfigForPrompt = getTimeSystemFromWorld(worldDefForPrompt, stateAtTurnStart.世界?.当前时间线?.id);
           ensureWorldClockOnGameState(stateAtTurnStart, worldDefForPrompt);
           const turnStartClock = stateAtTurnStart.世界.时间系统.时钟!;
-          const moduleProjection = buildModuleContextProjection({
-            state: varMgrRef.current.createSafeSnapshotForPrompt(),
-            worldDef: worldDefForPrompt,
-            userText,
-            target: 'main',
-          });
-          const coreSnapshot = formatSnapshotForMainAI(moduleProjection.state, clockConfigForPrompt);
-          const varSnapshot = moduleProjection.summary
-            ? `${coreSnapshot}\n### 【模块概览】\n> ${moduleProjection.summary}${moduleProjection.professionDetail ? `\n### 【当前职业】\n${moduleProjection.professionDetail}` : ''}`
-            : coreSnapshot;
+          const { varSnapshot, settledFacts } = buildMainGameplayContext(
+            manager.createSafeSnapshotForPrompt(), worldDefForPrompt, userText, clockConfigForPrompt,
+          );
 
-          // 世界书注入（v2 扫描引擎：支持正则关键词、选择逻辑、递归扫描、分组互斥）
-          let worldBookInjection: WorldBookInjection | undefined;
-          if (worldBookRef.current) {
-            const scanHistory = messagesRef.current.map(m => ({ role: m.role, content: getMessageContent(m) }));
-            worldBookInjection = worldBookRef.current.scanAndBuildInjection(scanHistory, userText);
-          }
-
-          // 获取上一次编译的记忆上下文（如果有）
-          const compiledMemoryContext = memStore.lastCompiledContext?.fullText || '';
+          // 本轮发送前检索编译出的记忆上下文；记忆系统关闭时不注入存档里残留的旧编译结果。
+          const compiledMemoryContext = memConfig.enabled ? memStore.lastCompiledContext?.fullText || '' : '';
 
           // 剧情导演只注入未来意图；确定性机械效果单独标为已结算事实。
           const simEngine = getSimulationEngine();
@@ -994,8 +952,6 @@ export function useGameEngine(
             assertCurrent();
             useSimulationStore.getState().setLastError(`本轮导演指导未生成：${error instanceof Error ? error.message : String(error)}`);
           }
-          // 已结算事实与导演无关：导演关闭或失败时照样告诉正文。
-          const settledFacts = formatSettledFacts(varMgrRef.current.getState(), getActiveWorldDef());
           assertNarrativeCurrent();
 
           // 注入玩家决策记录（选择卡路径 C）：取最近若干 aiNote 作为下一轮叙事上下文
@@ -1009,15 +965,23 @@ export function useGameEngine(
 
           // getActivePreset() 已处理：用户自定义预设 / 内置预设 + 覆盖层 / 默认回退
           const imageConfig = useImageStore.getState().config;
+          const preset = usePresetStore.getState().getActivePreset();
+          const worldBook = worldBookRef.current ? await prepareWorldBookScan(worldBookRef.current, {
+            messages: messagesRef.current, round, userText, worldId, saveId,
+            character: stateAtTurnStart.玩家?.姓名, memory: memConfig, signal: controller.signal,
+            contextSize: apiConfig.contextSize, presetContext: preset.max_context,
+            importedBudget: worldDefForPrompt?.worldBookBudget,
+          }) : undefined;
+          assertNarrativeCurrent();
           const composed = composeMainPrompt({
-            preset: usePresetStore.getState().getActivePreset(),
+            preset,
             imageConfig,
             graphicalCombatEnabled,
             internalContinuation,
             userText,
             round,
             varSnapshot,
-            worldBook: worldBookInjection,
+            worldBook,
             playerProfile: playerProfileRef.current,
             characterHistory: characterHistoryRef.current,
             compiledMemoryContext,
@@ -1113,16 +1077,14 @@ export function useGameEngine(
             }
           }
 
-          rawText = applyCombatBoundary(rawText);
+          rawText = applyCombatBoundary(rawText, true);
           assertNarrativeCurrent();
 
           // 记忆写入必须读取本轮完整剧情，不能再保存“等待 AI 回复”占位文本。
-          const completedBatchText = buildMemoryBatchText(
-            userText,
-            extractContentForPrompt(rawText).trim() || rawText,
-          );
+          const narrativeContent = extractContentForPrompt(rawText);
+          const completedBatchText = buildMemoryBatchText(userText, narrativeContent.trim() || rawText);
           memCtx.batchText = completedBatchText;
-          memCtx.assistantText = extractContentForPrompt(rawText).trim() || rawText;
+          memCtx.assistantText = narrativeContent.trim() || rawText;
           if (lastPipelineCtxRef.current?.aiMsgId === aiMsgId) {
             lastPipelineCtxRef.current.batchText = completedBatchText;
           }
@@ -1131,9 +1093,11 @@ export function useGameEngine(
           updateTurnMessage({
             rawText,
             streaming: false,
+            ...(narrativeContent.trim() && composed.assembleResult.worldBookRecord
+              ? { worldBook: composed.assembleResult.worldBookRecord } : {}),
           });
 
-          return { text: rawText, parsed: { content: extractContentForPrompt(rawText), thinking: '' } };
+          return { text: rawText, parsed: { content: narrativeContent, thinking: '' } };
         },
       });
       assertCurrent();
@@ -1255,7 +1219,7 @@ export function useGameEngine(
     if (pendingRecoveryRef.current !== recovery || generatingRef.current || varMgrRef.current !== manager
       || recovery.stateVersion !== recoveryVersion(manager.getState()) || recovery.memoryVersion !== memoryRecoveryVersion()) return;
     const settlement = structuredClone(recovery.settlement);
-    const executor = new PipelineExecutor(recovery.round, { onUpdate: () => {
+    const executor = new PipelineExecutor(recovery.round, { onEncounter: stageEncounter, onUpdate: () => {
       if (lastExecutorRef.current !== executor || varMgrRef.current !== manager) return;
       setPipelineStatus(structuredClone(executor.getStatus()));
       captureTurnRecovery();
@@ -1302,7 +1266,7 @@ export function useGameEngine(
       const parsed: unknown = JSON.parse(json);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('玩家' in parsed) || !('世界' in parsed)) return null;
       delete (parsed as Record<string, unknown>).moduleRevisions;
-      const draft = new VariableManager(varMgrRef.current.getState(), undefined, getTimeSystemFromWorld(getActiveWorldDef()));
+      const draft = new VariableManager(varMgrRef.current.getState(), undefined, getTimeSystemFromWorld(getActiveWorldDef(), (parsed as GameState).世界?.当前时间线?.id ?? varMgrRef.current.getState().世界?.当前时间线?.id));
       draft.bindWorld(getActiveWorldDef());
       return draft.setStateFromJSON(JSON.stringify(parsed)) ? draft.getState() : null;
     } catch { return null; }
@@ -1429,16 +1393,11 @@ export function useGameEngine(
       const memoryTasks = buildMemoryTasks(memStore, memCtx, memConfig);
       const taskFnMap: Record<string, (() => Promise<void>) | undefined> = {
         settlement: () => completeTurnSettlement({ mainResult: executor.getMainResult(), status: executor.getStatus() }, isCurrent),
+        // 发送前检索只服务于当轮正文，正文完成后不再单独重试。
         ...(memoryTasks ? {
           memory_write: memoryTasks.write,
           memory_summary: memoryTasks.summary,
           memory_vector: memoryTasks.vector,
-          memory_query_rewrite: memoryTasks.queryRewrite,
-          memory_retrieve_plan: memoryTasks.retrievePlan,
-          memory_multi_round: memoryTasks.multiRound,
-          memory_rerank: memoryTasks.rerank,
-          memory_retrieve_finalize: memoryTasks.retrieveFinalize,
-          memory_compile: memoryTasks.compile,
         } : {}),
         variable: async () => {
           const { runTurnVariableExtraction } = await import('./turnVariableExtraction');
@@ -1454,6 +1413,7 @@ export function useGameEngine(
             maxRetries: 0,
             signal: controller.signal,
             isCurrent,
+            onEncounter: stageEncounter,
           });
         },
       };
@@ -1499,17 +1459,13 @@ export function useGameEngine(
   const reset = useCallback((worldDef?: WorldDef) => {
     clearTurnRecovery();
     saveLifecycleRef.current = 'active';
-    activeWorldDefRef.current = worldDef ?? findWorldDef(selectedWorldRef.current);
+    const world = worldDef ?? findWorldDef(selectedWorldRef.current);
+    if (world) selectedWorldRef.current = world.id;
     cancelRef.current?.abort();
     finishGeneration();
     setIsGenerating(false);
     setMessages([]);
-    varMgrRef.current = new VariableManager(undefined, undefined, getTimeSystemFromWorld(worldDef));
-    varMgrRef.current.bindWorld(worldDef ?? findWorldDef(selectedWorldRef.current));
-    varMgrRef.current.initializeWorldAndNotebook();
-    const initialClockState = varMgrRef.current.getState();
-    ensureWorldClockOnGameState(initialClockState, worldDef);
-    varMgrRef.current.setState(normalizeGameStateV3(prepareGameplayState(initialClockState, worldDef?.modules, { mode: 'new' }).state));
+    varMgrRef.current = createNewSessionManager(world);
     roundRef.current = 0;
     seqRef.current = 0;
     // 重置记忆系统，防止跨存档污染
@@ -1518,21 +1474,10 @@ export function useGameEngine(
     memStore.clearPipelineOutputs();
     // 捕获记忆系统初始快照（用于回滚兜底）
     initialMemorySnapshotRef.current = memStore.toJSON();
-    // 初始化世界演化运行时状态
-    const { createDefaultSimulationRuntimeState } = require('../modules/schema');
-    varMgrRef.current.setState({
-      ...varMgrRef.current.getState(),
-      simulationRuntime: createDefaultSimulationRuntimeState(),
-    });
-
-    const finalClockState = varMgrRef.current.getState();
-    ensureWorldClockOnGameState(finalClockState, worldDef);
-    varMgrRef.current.setState(finalClockState);
-
     // ★ 无论是否有模块，都必须重新注入世界书条目
     // 否则无模块的世界（如外部导入世界）的 worldBookEntries 永远不会被加载
-    if (worldBookRef.current && worldDef?.id) {
-      applyWorldAndModules(worldBookRef.current, worldDef.id);
+    if (worldBookRef.current) {
+      applyWorldAndModules(worldBookRef.current, world?.id ?? selectedWorldRef.current);
     }
   }, [selectedWorld]);
 

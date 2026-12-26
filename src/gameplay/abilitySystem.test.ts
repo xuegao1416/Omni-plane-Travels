@@ -199,14 +199,28 @@ describe('unified ability system', () => {
     ]));
   });
 
-  test('ships both approved packs with all twelve professions, four tiers, two branches, one ultimate, and 12+12 shared abilities', () => {
-    expect(BUILTIN_PROFESSION_PACKS.map(pack => pack.professions.map(profession => profession.id))).toEqual([
-      ['warrior', 'mage', 'ranger', 'rogue', 'cleric', 'paladin'],
-      ['swordsman', 'bladesman', 'spearmaster', 'unarmed', 'healer', 'qimen'],
-    ]);
+  test('内置四个职业包逐一检查职业树，独立天赋包逐一检查天赋效果', () => {
+    expect(Object.fromEntries(BUILTIN_PROFESSION_PACKS.map(pack => [pack.manifest.id, pack.professions.map(item => item.id)]))).toEqual({
+      'fantasy-core': ['warrior', 'mage', 'ranger', 'rogue', 'cleric', 'paladin'],
+      'wuxia-core': ['swordsman', 'bladesman', 'spearmaster', 'unarmed', 'healer', 'qimen'],
+      'fanren-cultivation': ['sword_cultivator', 'blade_cultivator', 'body_refiner', 'pill_alchemist', 'artifact_forger', 'talisman_master',
+        'array_master', 'beast_tamer', 'gu_insect_master', 'blood_cultivator', 'soul_cultivator', 'demon_cultivator'],
+      'warhammer40k-paths': ['astartes', 'inquisitor', 'tech_priest', 'astra_militarum', 'sanctioned_psyker', 'sororitas',
+        'rogue_trader', 'assassinorum', 'chaos_champion', 'aeldari_path', 'ork_warboss', 'tau_commander'],
+      'universal-talents': [],
+    });
     for (const pack of BUILTIN_PROFESSION_PACKS) {
       expect(pack.manifest.schemaVersion).toBe(2);
       expect(pack.innateTalents.length).toBeGreaterThanOrEqual(12);
+      expect(validateProfessionPack(pack).errors).toEqual([]);
+      if (pack.manifest.id === 'universal-talents') {
+        expect(pack.innateTalents).toHaveLength(100);
+        expect(pack.freeSkills).toEqual([]);
+        expect(pack.allowNoProfession).toBe(true);
+        expect(validateProfessionPack({ ...pack, allowNoProfession: false }).ok).toBe(false);
+        expect(validateProfessionPack({ ...pack, innateTalents: [] }).ok).toBe(false);
+        continue;
+      }
       expect(pack.freeSkills?.length ?? 0).toBeGreaterThanOrEqual(12);
       for (const profession of pack.professions) {
         expect(new Set(profession.abilities.map(ability => ability.tier ?? 1))).toEqual(new Set([1, 2, 3, 4]));
@@ -217,7 +231,9 @@ describe('unified ability system', () => {
         expect([...branchCounts.values()].some(count => count >= 2)).toBe(true);
         expect(profession.abilities.every(ability => isMechanicalAbilityDefinition(abilityDefinitionFromProfessionAbility(ability, profession.id)))).toBe(true);
       }
-      expect(pack.professions.some(profession => profession.abilities.some(ability => ability.prerequisiteMode === 'any'))).toBe(true);
+      if (pack.manifest.id === 'fantasy-core' || pack.manifest.id === 'wuxia-core') {
+        expect(pack.professions.some(profession => profession.abilities.some(ability => ability.prerequisiteMode === 'any'))).toBe(true);
+      }
     }
     expect(BUILTIN_PROFESSION_PACKS_V2.every(pack => validateProfessionPack(pack).ok)).toBe(true);
   });

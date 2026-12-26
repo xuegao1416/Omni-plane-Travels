@@ -21,10 +21,8 @@ const base: Omit<WorkshopItemSummary, 'id' | 'title' | 'type' | 'contentType'> =
 };
 
 const items: WorkshopItemSummary[] = [
-  { ...base, id: 'w-1', type: 'world_package', contentType: 'world_package', contentId: 'fog-harbor', title: '雾港奇谈', description: '蒸汽与海雾笼罩的港口城市，码头工会、灯塔守望者与走私船在夜色里角力。附带港口经营模块与 12 张事件卡。', tags: ['蒸汽朋克', '港口', '经营'], downloadCount: 1824, favoriteCount: 312, ratingCount: 87, ratingAverage: 4.6, featured: true, dependencies: [{ id: 'm-1', version: '1.0.0' }], recommendations: [{ id: 'a-1', reason: '主线冒险' }], changelog: '新增灯塔区地图与两名常驻 NPC；修复夜市价格不刷新。' },
+  { ...base, id: 'w-1', type: 'world_package', contentType: 'world_package', contentId: 'fog-harbor', title: '雾港奇谈', description: '蒸汽与海雾笼罩的港口城市，码头工会、灯塔守望者与走私船在夜色里角力。附带港口经营模块与 12 张事件卡。', tags: ['蒸汽朋克', '港口', '经营'], downloadCount: 1824, favoriteCount: 312, ratingCount: 87, ratingAverage: 4.6, featured: true, dependencies: [{ id: 'm-1', version: '1.0.0' }], recommendations: [{ id: 'e-1', reason: '配套随机事件' }], changelog: '新增灯塔区地图与两名常驻 NPC；修复夜市价格不刷新。' },
   { ...base, id: 'm-1', type: 'gameplay_module', contentType: 'gameplay_module', contentId: 'harbor-trade', title: '港口贸易', description: '按季节浮动的货价、仓储与合同。', tags: ['经营'], downloadCount: 940, favoriteCount: 120, ratingCount: 31, ratingAverage: 4.2, version: '1.0.3' },
-  { ...base, id: 'a-1', type: 'adventure_pack', contentType: 'adventure_pack', contentId: 'lost-temple', title: '失落神殿', description: '五个场景的短篇冒险，选项会影响体力与金钱。', tags: ['冒险', '短篇'], downloadCount: 410, favoriteCount: 64, ratingCount: 12, ratingAverage: 3.9, author: { id: 'author-2', name: '旅者·7f3a21' } },
-  { ...base, id: 't-1', type: 'visual_theme', contentType: 'visual_theme', title: '青铜暮色', description: '偏暖的金铜色板。', downloadCount: 77, favoriteCount: 9 },
   { ...base, id: 'e-1', type: 'event_pack', contentType: 'event_pack', contentId: 'night-market', title: '夜市怪谈', description: '十张夜市随机事件。', tags: ['事件'], downloadCount: 230, favoriteCount: 18, ratingCount: 5, ratingAverage: 4.8 },
   { ...base, id: 'n-1', type: 'npc_template', contentType: 'npc_template', title: '老船长奥德', description: '退役的远洋船长，嗜酒，消息灵通。', downloadCount: 51 },
 ];

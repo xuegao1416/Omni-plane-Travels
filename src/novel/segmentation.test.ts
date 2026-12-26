@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { NovelChapter } from './types';
-import { buildNovelSegments, estimateNovelTokens } from './segmentation';
+import { buildNovelSegments, estimateNovelTokens, findTokenBudgetEnd } from './segmentation';
 
 const chapter = (datasetId: string, index: number, title: string, content: string): NovelChapter => ({
   id: `${datasetId}-c${index}`, datasetId, index, title, content,
@@ -53,5 +53,46 @@ describe('novel token segmentation', () => {
 
     expect(segments).toHaveLength(1);
     expect(segments[0].chapterIds).toEqual([chapters[1].id]);
+  });
+
+  test('matches the reference regex token estimator across whitespace and mixed scripts', () => {
+    const referenceEstimate = (source: string): number => {
+      const text = String(source ?? '').trim();
+      if (!text) return 0;
+      const cjk = (text.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
+      const compactOther = text.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, '').replace(/\s+/g, '');
+      return Math.max(1, cjk + Math.ceil(compactOther.length / 4));
+    };
+    const samples = [
+      '',
+      '   \t\n\r\u3000\u00a0\ufeff  ',
+      '天地玄黄',
+      'abcdefghijklmnop',
+      '第一章\u3000云梦泽\nHello world! 12345 😀 \u2003 结束。',
+      `${'修仙百艺，炼丹制符！'.repeat(120)} ABC_DEF-123\u00a0`,
+    ];
+    for (const sample of samples) {
+      expect(estimateNovelTokens(sample)).toBe(referenceEstimate(sample));
+    }
+  });
+
+  test('findTokenBudgetEnd matches binary search token budget boundary exactly', () => {
+    const text = `${'甲乙丙丁，abcdefgh。'.repeat(200)} 结尾`;
+    const budget = 150;
+    let low = 1;
+    let high = text.length;
+    let expectedEnd = 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if (estimateNovelTokens(text.slice(0, mid)) <= budget) {
+        expectedEnd = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    expect(findTokenBudgetEnd(text, 0, budget)).toBe(expectedEnd);
+    expect(findTokenBudgetEnd('天地玄黄', 0, 1)).toBe(1);
+    expect(findTokenBudgetEnd('   ', 0, 1)).toBe(3);
   });
 });

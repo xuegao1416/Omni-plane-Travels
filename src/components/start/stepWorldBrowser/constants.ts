@@ -13,5 +13,6 @@ export function normalizeExternal(data: any, fileName: string): WorldDef {
     id: `external_${baseUid}`, name: data.name || baseName,
     description: data.description || `从 ${fileName} 导入（${entries.length} 条条目）`,
     worldBookEntries: entries, source: 'external',
+    ...(parsed.budget ? { worldBookBudget: parsed.budget } : {}),
   };
 }

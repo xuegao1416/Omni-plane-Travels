@@ -59,7 +59,7 @@ describe('workshop v3 migration', () => {
       { item_id: 'draft', version: '1.0.0' }, { item_id: 'mod', version: '1.2.0' }, { item_id: 'private', version: '1.0.0' },
     ]);
     // 新类型不再受旧 CHECK 限制。
-    sqlite.query(`INSERT INTO workshop_items (id, owner_id, type, title, data_json, created_at, updated_at) VALUES ('x', 'o', 'visual_theme', 't', '{}', 1, 1)`).run();
+    sqlite.query(`INSERT INTO workshop_items (id, owner_id, type, title, data_json, created_at, updated_at) VALUES ('x', 'o', 'workflow_pack', 't', '{}', 1, 1)`).run();
   });
 });
 

@@ -1,5 +1,6 @@
 import { ChevronDown,ChevronRight } from 'lucide-react';
 import type { EntryCardProps } from './types';
+import { POSITION_LABELS } from '../../../../worldbook/positions';
 
 /** A single world-book entry card; shows title row and expands to detail */
 export function EntryCard({ entry, expanded, onToggle }: EntryCardProps) {
@@ -75,9 +76,9 @@ export function EntryCard({ entry, expanded, onToggle }: EntryCardProps) {
             display: 'flex', columnGap: '12px', marginBottom: '8px',
             fontSize: 'var(--font-size-xs)', color: 'var(--text-muted)',
           }}>
-            <span>位置: {entry.position === 'before_char' ? '角色定义前' : '角色定义后'}</span>
+            <span>位置: {POSITION_LABELS[entry.position]}</span>
             <span>排序: {entry.order}</span>
-            {entry.depth > 0 && <span>深度: {entry.depth}</span>}
+            {entry.position === 'at_depth' && <span>深度: {entry.depth} · {entry.role ?? 'user'}</span>}
           </div>
 
           {/* Content */}

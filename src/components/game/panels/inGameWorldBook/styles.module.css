@@ -1,237 +1,146 @@
-/* inGameWorldBook 组件样式 */
-
 .overlay {
   position: fixed;
   inset: 0;
   z-index: 9999;
   display: flex;
-  align-items: stretch;
-  justify-content: stretch;
+  justify-content: center;
+  padding: clamp(12px, 2.6vmin, 24px);
+  box-sizing: border-box;
 }
 
 .panel {
+  --book-accent: rgb(var(--d-gold, 233, 207, 150));
+  --book-pad: clamp(10px, 3vw, 20px);
+  --book-edge: 1px solid color-mix(in srgb, var(--book-accent) 22%, transparent);
   width: 100%;
   max-width: 860px;
-  margin: 20px auto;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  font-size: var(--font-size-sm);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.toolbar {
+.panel *, .panel *::before, .panel *::after { box-sizing: border-box; }
+.header, .toolbar, .actions, .pager {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  font-weight: 500;
-}
-
-.infoBar {
-  padding: 10px 20px;
-  background: var(--bg-tertiary);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.infoHint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  flex: 1;
-  text-align: right;
-}
-
-.importMsg {
-  margin: 0 20px 8px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-sm);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.entryList {
-  flex: 1;
-  overflow: auto;
-  padding: var(--space-2) var(--space-5) var(--space-5);
-}
-
-.emptyState {
-  text-align: center;
-  padding: 60px;
-  color: var(--text-muted);
-}
-
-.addBtn {
-  margin-top: 12px;
-}
-
-/* Responsive audit: keep the editor inside the visual frame on narrow/short viewports. */
-.panel {
   min-width: 0;
-  min-height: 0;
-  max-height: calc(100dvh - 40px);
-  box-sizing: border-box;
+  flex-wrap: wrap;
 }
-.header { min-width: 0; }
-.header > h2 { flex: 0 0 auto; }
-.title { margin: 0; font-size: var(--font-size-xl); font-weight: 700; }
-.meta { font-size: var(--font-size-xs); color: var(--text-muted); }
-.header > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toolbar { min-width: 0; }
-.entryList { min-width: 0; min-height: 0; }
-
-@media (max-width: 520px) {
-  .panel {
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    max-height: calc(100dvh - 16px);
-    margin: 8px auto;
-  }
-  .header {
-    padding: 10px 12px;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .header > h2 { font-size: var(--font-size-lg); }
-  .header > span { order: 3; width: 100%; font-size: 10px; }
-  .infoBar { padding: 8px 12px; gap: 6px; }
-  .infoHint { flex: 1 0 100%; text-align: left; }
-  .toolbar {
-    padding: 8px 10px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-  }
-  .toolbar > button { flex: 0 0 auto; white-space: nowrap; }
-  .importMsg { margin-inline: 10px; }
-  .entryList { padding: 8px 10px 12px; }
-
-  :global(.wbe-entry-header) { min-width: 0; gap: 6px; }
-  :global(.wbe-entry-left) { min-width: 0; flex: 1 1 auto; }
-  :global(.wbe-entry-title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :global(.wbe-entry-right) { flex: 0 0 auto; }
-  :global(.wbe-entry-body) { padding-inline: 10px; }
-  :global(.wbe-options-row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  :global(.wbe-field-sm) { min-width: 0; width: auto; }
-  :global(.wbe-input), :global(.wbe-textarea) { min-width: 0; width: 100%; box-sizing: border-box; }
+.header { padding: 8px var(--book-pad); }
+.title { margin: 0 auto 0 0; font: 600 var(--font-size-xl)/1.3 var(--pl-font-serif, serif); color: var(--book-accent); }
+.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: var(--book-edge); }
+.tabs button, .close, .entryToggle, :global(.wbe-entry-delete) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  min-height: 44px;
 }
-
-@media (max-width: 340px) {
-  :global(.wbe-options-row) { grid-template-columns: minmax(0, 1fr); }
+.close, :global(.wbe-entry-delete) { flex: 0 0 44px; padding: 0; display: grid; place-items: center; }
+.tabs button { padding: 4px 1px; white-space: nowrap; border-bottom: 2px solid transparent; }
+.tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--book-accent);
+  color: var(--book-accent);
+  background: color-mix(in srgb, var(--book-accent) 9%, transparent);
 }
+.toolbar { padding: 10px var(--book-pad) 0; }
+.toolbar select { flex: 1 1 160px; width: auto; }
+.actions { padding: 6px var(--book-pad); }
+.section .actions { padding: 0; }
+.notice, .warning { color: var(--book-accent); line-height: 1.5; overflow-wrap: anywhere; }
+.notice { padding: 6px var(--book-pad); max-height: 20%; overflow: auto; }
+.entryList { flex: 1; min-width: 0; min-height: 0; padding: 12px var(--book-pad) 20px; overflow: auto; overscroll-behavior: contain; }
+.emptyState { padding: 28px var(--book-pad); color: var(--text-secondary); text-align: center; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 22%); gap: 8px; }
+.pager { padding-block: 6px; font-size: var(--font-size-xs); color: var(--text-secondary); }
+.pager > span { margin-right: auto; }
+.section, :global(.wbe-entry) {
+  min-width: 0;
+  border: var(--book-edge);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+.section { display: grid; gap: 12px; padding: var(--book-pad); margin-bottom: 12px; }
+.section > h3, .section > p { margin: 0; overflow-wrap: anywhere; }
+.section > h3 { color: var(--book-accent); font-size: var(--font-size-base); }
+.section > button { justify-self: start; }
+.hint, :global(.wbe-global-hint) { margin: 0; font-size: var(--font-size-xs); line-height: 1.65; color: var(--text-secondary); }
+.advanced { min-width: 0; border-top: var(--book-edge); }
+.advanced > summary { cursor: pointer; color: var(--book-accent); line-height: 44px; }
+.advanced > div + div, .advanced > label + div, .advanced > div + label { margin-top: 6px; }
+.result { display: flex; gap: 12px; align-items: baseline; padding: 10px 4px; border-bottom: var(--book-edge); }
+.result span, .cost { flex: none; font-size: var(--font-size-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.result b { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
+.meter { width: 100%; height: 8px; accent-color: var(--book-accent); }
 
-/* The in-game editor lost its old global WBE layout rules during the journey
-   shell migration. Re-establish them locally so nested content has a real
-   collision box instead of browser-default stacked controls. */
 :global(.wbe-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
+  min-height: 44px;
+  padding: 6px 12px;
+  border: var(--book-edge);
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--font-size-sm);
   cursor: pointer;
   white-space: nowrap;
 }
-:global(.wbe-btn:hover) { border-color: var(--accent); }
-:global(.wbe-btn-primary) { background: var(--accent); border-color: var(--accent); color: var(--color-on-accent, rgb(var(--d-white-fg, 255, 255, 255))); }
-:global(.wbe-btn-ghost) { background: transparent; }
-
-:global(.wbe-entry) {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  overflow: hidden;
-}
-:global(.wbe-entry + .wbe-entry) { margin-top: 6px; }
-:global(.wbe-entry-global) { background: color-mix(in srgb, var(--bg-secondary) 82%, var(--warning) 4%); }
-:global(.wbe-entry-header) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 38px;
-  padding: 7px 9px;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-:global(.wbe-entry-left), :global(.wbe-entry-right) { display: flex; align-items: center; gap: 6px; min-width: 0; }
-:global(.wbe-entry-left) { flex: 1 1 auto; }
-:global(.wbe-entry-right) { flex: 0 0 auto; }
-:global(.wbe-entry-order) { flex: 0 0 auto; min-width: 20px; color: var(--text-muted); font-size: var(--font-size-xs); text-align: right; }
-:global(.wbe-entry-type-dot) { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--success); }
-:global(.wbe-entry-lock) { display: inline-grid; place-items: center; flex: 0 0 auto; color: var(--warning); }
-:global(.wbe-entry-title) { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-:global(.wbe-tag-locked) { padding: 1px 5px; border-radius: 999px; background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning); font-size: 10px; white-space: nowrap; }
-:global(.wbe-entry-delete) { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--danger); cursor: pointer; }
-:global(.wbe-entry-body) { display: grid; gap: 10px; padding: 10px 12px 12px; border-top: 1px solid var(--border); }
-:global(.wbe-field) { display: grid; gap: 5px; min-width: 0; }
-:global(.wbe-label) { color: var(--text-muted); font-size: var(--font-size-xs); }
+.panel button:disabled { opacity: .5; cursor: default; }
+.panel :focus-visible { outline: 2px solid var(--book-accent); outline-offset: -2px; }
+.panel button:enabled:hover { background-color: color-mix(in srgb, var(--book-accent) 14%, var(--bg-secondary)); color: var(--text-primary); }
+:global(.wbe-btn-primary) { background: var(--book-accent); color: rgb(var(--d-night-bg, 11, 16, 34)); font-weight: 600; }
+:global(.wbe-entry) { overflow: hidden; margin-bottom: 6px; }
+:global(.wbe-entry-expanded) { border-color: var(--book-accent); }
+:global(.wbe-entry-header), .entryToggle { display: flex; align-items: center; min-width: 0; }
+.entryToggle { flex: 1; gap: 8px; padding: 6px 10px; text-align: left; }
+.entryToggle svg { flex: none; color: var(--book-accent); }
+:global(.wbe-entry-order) { flex: none; min-width: 20px; color: var(--text-secondary); font-size: var(--font-size-xs); text-align: right; }
+:global(.wbe-entry-type-dot) { height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--success); }
+:global(.wbe-entry-title) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+:global(.wbe-tag-locked) { color: var(--warning); font-size: var(--font-size-xs); white-space: nowrap; }
+:global(.wbe-entry-delete) { color: var(--danger); }
+:global(.wbe-entry-body) { display: grid; gap: 12px; padding: var(--book-pad); border-top: var(--book-edge); }
+:global(.wbe-field) { display: grid; align-content: end; gap: 5px; min-width: 0; }
+:global(.wbe-label) { color: var(--text-secondary); font-size: var(--font-size-xs); }
 :global(.wbe-input), :global(.wbe-textarea) {
   width: 100%;
+  min-height: 44px;
   min-width: 0;
-  box-sizing: border-box;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
+  padding: 8px;
+  border: var(--book-edge);
   border-radius: var(--radius-sm);
   background: var(--bg-primary);
   color: var(--text-primary);
   font: inherit;
 }
-:global(.wbe-textarea) { resize: vertical; line-height: 1.55; }
-:global(.wbe-options-row) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-:global(.wbe-global-hint) { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-size-xs); line-height: 1.45; }
+.panel option { background: var(--bg-secondary); color: var(--text-primary); }
+:global(.wbe-textarea) { resize: vertical; line-height: 1.6; }
+.twoColumns, :global(.wbe-options-row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:global(.wbe-options-row) { grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); }
+.check { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 44px; cursor: pointer; }
+.check input { width: 17px; height: 17px; flex: none; margin: 0; accent-color: var(--book-accent); }
 
-@media (max-width: 520px) {
-  .overlay {
-    box-sizing: border-box;
-    padding: 38px 30px 28px;
-  }
-  .panel {
-    width: 100%;
-    max-width: 100%;
-    max-height: 100%;
-    margin: 0;
-  }
+@media (max-width: 540px) {
+  .title { font-size: var(--font-size-lg); }
+  .panel { font-size: 13px; }
+  .toolbar select { flex-basis: 100%; }
+  .toolbar > button { flex: 1; padding-inline: 4px; }
+  .toolbar, .pager, .entryToggle { gap: 5px; }
+  .pager button { padding-inline: 8px; }
+  .entryToggle { padding: 4px 6px; }
+  .cost { font-size: 11px; }
   :global(.wbe-options-row) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :global(.wbe-label), .check, .tabs button { font-size: 12px; }
 }
-
-@media (max-width: 520px) {
-  .toolbar {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    overflow: visible;
-  }
-  .toolbar > button { width: 100%; min-width: 0; }
+@media (max-height: 450px) {
+  .panel { display: block; overflow-y: auto; }
+  .entryList { overflow: visible; }
 }

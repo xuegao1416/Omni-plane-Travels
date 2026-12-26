@@ -3,6 +3,12 @@
 //  对齐 SillyTavern (public/scripts/world-info.js) 的核心行为
 // ═══════════════════════════════════════════════════════════════
 
+import type { WorldBookRole } from '../data/worlds-schema';
+import { parseKeywordInput } from '../utils/formatNormalize';
+import { world_info_position } from './positions';
+import { estimateWorldBookTokens, WorldBookBudgetTracker, type WorldBookBudget } from './budget';
+export { world_info_position } from './positions';
+
 /** 选择逻辑枚举 */
 export const world_info_logic = {
   AND_ANY: 0,   // 次级关键词命中任意一个
@@ -11,19 +17,9 @@ export const world_info_logic = {
   AND_ALL: 3,   // 次级关键词必须全部命中
 } as const;
 
-/** 插入位置枚举 */
-export const world_info_position = {
-  before: 0,    // Before Char Def
-  after: 1,     // After Char Def
-  ANTop: 2,     // Author's Note Top
-  ANBottom: 3,  // Author's Note Bottom
-  atDepth: 4,   // At Depth
-  EMTop: 5,     // EM Top
-  EMBottom: 6,  // EM Bottom
-} as const;
-
-const WI_DEFAULT_SCAN_DEPTH = 4;
-const WI_MAX_RECURSION_STEPS = 10;
+export const WI_DEFAULT_SCAN_DEPTH = 4;
+export const WI_MAX_RECURSION_STEPS = 10;
+export const WI_MAX_SCAN_DEPTH = 100;
 
 // ─── 工具函数 ─────────────────────────────────────────
 
@@ -34,9 +30,7 @@ function toFiniteNumber(value: unknown, fallback = 0): number {
 
 function getSendPositionRank(entry: WorldInfoEntry): number {
   const position = toFiniteNumber(entry?.position ?? entry?.insertion_position, world_info_position.before);
-  if (position === world_info_position.before) return 0;
-  if (position === world_info_position.atDepth) return 2;
-  return 1;
+  return [0, 1, 4, 5, 6, 2, 3][position] ?? 1;
 }
 
 /**
@@ -49,8 +43,8 @@ export function compareWorldInfoEntriesBySendOrder(a: WorldInfoEntry, b: WorldIn
   const rankDiff = rankA - rankB;
   if (rankDiff !== 0) return rankDiff;
 
-  if (rankA === 2) {
-    const depthDiff = toFiniteNumber(a?.depth, 4) - toFiniteNumber(b?.depth, 4);
+  if (rankA === 6) {
+    const depthDiff = toFiniteNumber(b?.depth, 4) - toFiniteNumber(a?.depth, 4);
     if (depthDiff !== 0) return depthDiff;
   }
 
@@ -72,6 +66,13 @@ function escapeRegex(s: string): string {
 export interface WorldInfoEntry {
   id?: number;
   uid?: string;
+  bookId?: string;
+  role?: WorldBookRole;
+  sticky?: number;
+  cooldown?: number;
+  delay?: number;
+  ignoreBudget?: boolean;
+  vectorized?: boolean;
   name?: string;
   comment?: string;
   content: string;
@@ -111,6 +112,7 @@ export interface WorldInfoEntry {
   // 递归控制
   excludeRecursion?: boolean;
   preventRecursion?: boolean;
+  delayUntilRecursion?: boolean | number;
 
   // 分组互斥
   group?: string;
@@ -137,38 +139,58 @@ interface WorldInfoPack {
   settings?: Record<string, unknown>;
 }
 
-/** 运行时选项 */
-export interface WorldInfoScanOptions {
-  surroundingNpcNames?: string[];
+export interface WorldInfoSettings extends WorldBookBudget {
   scanDepth?: number;
   maxRecursion?: number;
+  minActivations?: number;
+  maxScanDepth?: number;
+}
+
+export type ActivationReason = 'constant' | 'keyword' | 'sticky' | 'recursive' | 'vector';
+export type SkipReason = 'budget' | 'group' | 'probability' | 'npc' | 'cooldown' | 'delay';
+export interface WorldBookTurnRecord {
+  turn: number;
+  limit: number;
+  used: number;
+  exempt: number;
+  hits: Array<{ uid: string; reason: ActivationReason; tokens: number }>;
+  skipped: Array<{ uid: string; reason: SkipReason }>;
+  /** 只保留还在生效的首次命中轮次。随正文进入存档，回滚时一起撤销。 */
+  timers: Array<[string, number]>;
+  warning?: string;
+}
+
+export interface WorldInfoScanOptions extends WorldInfoSettings {
+  surroundingNpcNames?: string[];
+  contextSize?: number;
+  bookBudgets?: ReadonlyMap<string, WorldBookBudget>;
+  previousTurn?: WorldBookTurnRecord;
+  /** 仅旧存档在没有 previousTurn 时使用。 */
+  turn?: number;
+  vectorMatches?: ReadonlySet<string>;
+  resolveContent?: (text: string) => string;
+  random?: () => number;
   /** NPC 世界书去重回调（可选注入，避免硬依赖 npcWorldbook） */
   suppressCharacterEntry?: (entry: WorldInfoEntry, surroundingNpcNames: string[]) => boolean;
 }
 
 // ─── 关键词读取 ─────────────────────────────────────────
 
+const KEY_ALIASES: Record<string, string[]> = {
+  key: ['key', 'keys', 'keywords', 'keysStr'],
+  keysecondary: ['keysecondary', 'secondary_keys', 'secondaryKeys', 'secondaryKeysStr'],
+  exclude_key: ['exclude_key', 'excludeKeys', 'exclude_keys', 'excludeKeysStr'],
+};
+
 /** 把 entry 上的关键词字段（兼容多别名）规整成数组。 */
 export function readEntryKeyList(entry: WorldInfoEntry, primaryKey = 'key'): string[] {
   if (!entry) return [];
-  const aliasMap: Record<string, string[]> = {
-    key: ['key', 'keys', 'keywords', 'keysStr'],
-    keysecondary: ['keysecondary', 'secondary_keys', 'secondaryKeys', 'secondaryKeysStr'],
-    exclude_key: ['exclude_key', 'excludeKeys', 'exclude_keys', 'excludeKeysStr'],
-  };
-  const aliases = aliasMap[primaryKey] || [primaryKey];
+  const aliases = KEY_ALIASES[primaryKey] || [primaryKey];
   for (const name of aliases) {
     const value = (entry as unknown as Record<string, unknown>)[name];
-    if (Array.isArray(value)) {
-      const arr = value.map((v) => String(v ?? '').trim()).filter(Boolean);
-      if (arr.length > 0) return arr;
-    } else if (typeof value === 'string' && value.trim()) {
-      const arr = value
-        .split(/\r?\n|[,，|｜]/)
-        .map((v) => v.trim())
-        .filter(Boolean);
-      if (arr.length > 0) return arr;
-    }
+    if (!value) continue;
+    const arr = parseKeywordInput(value);
+    if (arr.length > 0) return arr;
   }
   return [];
 }
@@ -181,7 +203,7 @@ export function readEntryKeyList(entry: WorldInfoEntry, primaryKey = 'key'): str
  *  - 全词匹配（matchWholeWords）：ASCII 词字符两侧才算"词内"，对中文兼容
  *  - 大小写敏感（caseSensitive）：默认 false
  */
-export function matchWorldInfoKey(text: string, key: string, entry: WorldInfoEntry): boolean {
+export function matchWorldInfoKey(text: string, key: string, entry: WorldInfoEntry, lowerText?: string): boolean {
   if (!key) return false;
   const rawKey = String(key);
 
@@ -202,7 +224,7 @@ export function matchWorldInfoKey(text: string, key: string, entry: WorldInfoEnt
   if (!needle) return false;
 
   if (!entry?.caseSensitive) {
-    haystack = haystack.toLowerCase();
+    haystack = lowerText ?? haystack.toLowerCase();
     needle = needle.toLowerCase();
   }
 
@@ -224,260 +246,210 @@ export function matchWorldInfoKey(text: string, key: string, entry: WorldInfoEnt
 
 // ─── 扫描器 ─────────────────────────────────────────
 
-/**
- * 单轮扫描器内部状态。
- * chatHistory[0] 是最早的消息；this.history[0] 是最新的（倒序方便 slice 取最近 N 条）。
- */
-class WIScanner {
-  history: ScanMessage[];
-  activatedUids: Set<string>;
-  recurseBuffer: string[];
+function count(value: unknown, fallback = 0): number {
+  return Math.max(0, Math.trunc(toFiniteNumber(value ?? fallback, fallback)));
+}
 
-  constructor(chatHistory: ScanMessage[]) {
-    this.history = Array.isArray(chatHistory) ? [...chatHistory].reverse() : [];
-    this.activatedUids = new Set();
-    this.recurseBuffer = [];
-  }
-
-  /** 取最近 depth 条聊天的合并文本 + 递归缓冲 + globalScanData。 */
-  buildScanText(depth: number, globalScanData = ''): string {
-    const safeDepth = Math.max(0, Number(depth) || 0);
-    const slice = safeDepth > 0 ? this.history.slice(0, safeDepth) : this.history;
-    const parts = slice.map((m) => (m && typeof m.content === 'string' ? m.content : ''));
-    if (this.recurseBuffer.length > 0) parts.push(...this.recurseBuffer);
-    if (globalScanData) parts.push(String(globalScanData));
-    return parts.join('\n');
-  }
-
-  /** 取条目专属扫描文本：优先用 entry.scanDepth，否则用全局深度。 */
-  buildScanTextForEntry(entry: WorldInfoEntry, defaultDepth: number, globalScanData: string): string {
-    const entryDepth = entry?.scanDepth;
-    const depth = entryDepth !== null && entryDepth !== undefined
-      ? Math.max(0, Number(entryDepth) || 0)
-      : defaultDepth;
-    return this.buildScanText(depth, globalScanData);
-  }
-
-  /** 检查单个条目是否应当激活。 */
-  checkEntry(entry: WorldInfoEntry, scanText: string): boolean {
-    // 1. 排除关键词：命中即否决
-    const excludeKeys = readEntryKeyList(entry, 'exclude_key');
-    for (const k of excludeKeys) {
-      if (matchWorldInfoKey(scanText, k, entry)) return false;
-    }
-
-    // 2. 主关键词
-    const primaryKeys = readEntryKeyList(entry, 'key');
-    let primaryMatched = false;
-
-    // constant 常驻条目：无视主/次关键词，始终激活（对齐 SillyTavern 语义，
-    // ST 中 constant=true 直接短路放行，关键词仅作展示参考）。
-    if (entry.constant === true) {
-      primaryMatched = true;
-    } else if (primaryKeys.length === 0) {
-      // 没有主关键词且非常驻：没有任何触发途径，直接跳过，
-      // 避免整本世界书被无条件全量注入（曾导致单轮 prompt 携带 20 万字）。
-      return false;
-    } else {
-      // 有关键词且非常驻：走"关键词模式"匹配。
-      for (const k of primaryKeys) {
-        if (matchWorldInfoKey(scanText, k, entry)) {
-          primaryMatched = true;
-          break;
-        }
-      }
-      if (!primaryMatched) return false;
-    }
-
-    // 3. 次级关键词 + selectiveLogic（constant 常驻条目跳过次级门控）
-    if (entry.constant !== true && entry.selective === true) {
-      const secondary = readEntryKeyList(entry, 'keysecondary');
-      if (secondary.length > 0) {
-        const logic = Number.isFinite(entry.selectiveLogic) ? entry.selectiveLogic! : world_info_logic.AND_ANY;
-        let matchCount = 0;
-        for (const k of secondary) {
-          if (matchWorldInfoKey(scanText, k, entry)) matchCount += 1;
-        }
-        const hasAny = matchCount > 0;
-        const hasAll = matchCount === secondary.length;
-        switch (logic) {
-          case world_info_logic.AND_ANY:
-            if (!hasAny) return false;
-            break;
-          case world_info_logic.AND_ALL:
-            if (!hasAll) return false;
-            break;
-          case world_info_logic.NOT_ALL:
-            if (hasAll) return false;
-            break;
-          case world_info_logic.NOT_ANY:
-            if (hasAny) return false;
-            break;
-          default:
-            if (!hasAny) return false;
-        }
-      }
-    }
-
-    // 4. 概率（仅当 useProbability 显式为 true 时才启用概率门控）
-    if (entry.useProbability === true) {
-      const prob = Number.isFinite(entry.probability) ? entry.probability! : 100;
-      if (prob < 100 && Math.random() * 100 > prob) return false;
-    }
-
-    return true;
+function matchesSecondary(entry: WorldInfoEntry, keys: string[], matches: (key: string) => boolean): boolean {
+  if (entry.selective === false || !keys.length) return true;
+  switch (entry.selectiveLogic) {
+    case world_info_logic.NOT_ALL: return !keys.every(matches);
+    case world_info_logic.NOT_ANY: return !keys.some(matches);
+    case world_info_logic.AND_ALL: return keys.every(matches);
+    default: return keys.some(matches);
   }
 }
 
-// ─── 分组互斥 ─────────────────────────────────────────
-
-function getEntryUid(entry: WorldInfoEntry, fallbackIndex: number): string {
-  return String(entry?.uid || entry?.id || `__idx_${fallbackIndex}`);
+interface Candidate {
+  entry: WorldInfoEntry;
+  primary: string[];
+  secondary: string[];
+  excluded: string[];
+  uid: string;
+  group: string;
+  sticky: boolean;
+  level: number;
+  depth?: number;
 }
 
-/**
- * 在一组激活条目中按分组互斥规则做剔除：同一 group 内只保留 1 条。
- *  - 如果有任意条目设置了 useGroupScoring=true，则按 groupWeight*Math.random() 加权抽签
- *  - 否则取 order 最大的那条
- */
-function resolveGroupExclusions(entries: WorldInfoEntry[]): WorldInfoEntry[] {
-  if (!Array.isArray(entries) || entries.length === 0) return [];
-  const grouped = new Map<string, WorldInfoEntry[]>();
-  const ungrouped: WorldInfoEntry[] = [];
-  for (const entry of entries) {
-    const groupName = String(entry?.group || '').trim();
-    if (!groupName) {
-      ungrouped.push(entry);
-      continue;
-    }
-    if (!grouped.has(groupName)) grouped.set(groupName, []);
-    grouped.get(groupName)!.push(entry);
-  }
+function priority(a: Candidate, b: Candidate): number {
+  return Number(b.sticky) - Number(a.sticky)
+    || Number(!!b.entry.constant) - Number(!!a.entry.constant)
+    || toFiniteNumber(b.entry.order, 100) - toFiniteNumber(a.entry.order, 100);
+}
 
-  const winners: WorldInfoEntry[] = [];
-  for (const [, members] of grouped) {
-    if (members.length === 1) {
-      winners.push(members[0]);
-      continue;
-    }
-    const useScoring = members.some((m) => m?.useGroupScoring === true);
-    if (useScoring) {
-      let bestScore = -Infinity;
-      let chosen = members[0];
-      for (const m of members) {
-        const w = Number.isFinite(m?.groupWeight) ? Math.max(0, m.groupWeight!) : 100;
-        const score = w * Math.random();
-        if (score > bestScore) {
-          bestScore = score;
-          chosen = m;
-        }
+/** 组内默认按优先级选取，启用权重的组只抽一次。已粘滞的成员优先。 */
+function groupWinners(matches: Candidate[], random: () => number): Candidate[] {
+  const groups = new Map<string, Candidate[]>();
+  const winners: Candidate[] = [];
+  for (const item of matches.sort(priority)) {
+    if (!item.group) winners.push(item);
+    else if (groups.has(item.group)) groups.get(item.group)!.push(item);
+    else groups.set(item.group, [item]);
+  }
+  for (const members of groups.values()) {
+    let winner = members[0];
+    if (!winner.sticky && members.length > 1 && members.some(m => m.entry.useGroupScoring)) {
+      const weights = members.map(m => Math.max(0, toFiniteNumber(m.entry.groupWeight, 100)));
+      let ticket = random() * weights.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < members.length; i++) {
+        ticket -= weights[i];
+        if (ticket < 0) { winner = members[i]; break; }
       }
-      winners.push(chosen);
-    } else {
-      const sorted = [...members].sort((a, b) => (Number(b?.order) || 0) - (Number(a?.order) || 0));
-      winners.push(sorted[0]);
     }
+    winners.push(winner);
   }
-
-  return [...ungrouped, ...winners];
+  return winners.sort(priority);
 }
 
-// ─── 主扫描入口 ─────────────────────────────────────────
+export interface WorldInfoScanResult {
+  entries: WorldInfoEntry[];
+  record: WorldBookTurnRecord;
+}
 
-/**
- * 主扫描入口。
- *
- * @param chatHistory 完整聊天历史（按时间正序）
- * @param worldInfoPack 世界书包
- * @param globalScanData 额外扫描文本（一般是当前用户输入）
- * @param runtimeOptions 运行期选项
- * @returns 已激活的条目列表（按发送顺序排列）
- */
+/** 历史按时间正序传入，不含本轮用户输入。扫描不改变上轮记录，提交由正文成功路径负责。 */
+export function scanWorldInfoDetailed(
+  chatHistory: ScanMessage[],
+  worldInfoPack: WorldInfoPack,
+  globalScanData = '',
+  options: WorldInfoScanOptions = {},
+): WorldInfoScanResult {
+  const settings = { ...worldInfoPack?.settings, ...options };
+  const budget = new WorldBookBudgetTracker(settings, options.contextSize, options.bookBudgets);
+  const turn = options.previousTurn ? options.previousTurn.turn + 1 : Math.max(1, count(options.turn, 1));
+  const previous = new Map(options.previousTurn?.timers);
+  const timers = new Map<string, number>();
+  const hits: WorldBookTurnRecord['hits'] = [];
+  const skipped: WorldBookTurnRecord['skipped'] = [];
+  const activated: WorldInfoEntry[] = [];
+  const done = new Set<string>();
+  const takenGroups = new Set<string>();
+  const random = options.random ?? Math.random;
+  const skip = (uid: string, reason: SkipReason) => {
+    done.add(uid);
+    skipped.push({ uid, reason });
+  };
+
+  const candidates: Candidate[] = [];
+  const levels = new Set<number>();
+  const entries = worldInfoPack?.entries ?? [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry || entry.disable || entry.enabled === false) continue;
+    const uid = String(entry.uid ?? entry.id ?? `__idx_${i}`);
+    const start = previous.get(uid);
+    const age = start === undefined ? Infinity : turn - start;
+    const duration = Math.max(1, count(entry.sticky));
+    const sticky = age < duration;
+    if (start !== undefined && age < duration + count(entry.cooldown)) {
+      timers.set(uid, start);
+      if (!sticky) { skip(uid, 'cooldown'); continue; }
+    }
+    if (turn <= count(entry.delay)) { skip(uid, 'delay'); continue; }
+    if (options.suppressCharacterEntry?.(entry, options.surroundingNpcNames ?? [])) { skip(uid, 'npc'); continue; }
+    const level = sticky ? 0 : count(entry.delayUntilRecursion);
+    if (level) levels.add(level);
+    candidates.push({ entry, uid, group: entry.group?.trim() ?? '', sticky, level,
+      primary: readEntryKeyList(entry), secondary: readEntryKeyList(entry, 'keysecondary'),
+      excluded: readEntryKeyList(entry, 'exclude_key'),
+      depth: entry.scanDepth == null ? undefined : count(entry.scanDepth) });
+  }
+
+  const history = chatHistory.map(m => m?.content ?? '').filter(Boolean).reverse();
+  if (globalScanData) history.unshift(globalScanData);
+  const recursive: string[] = [];
+  let depth = count(settings.scanDepth, WI_DEFAULT_SCAN_DEPTH);
+  const maxDepth = Math.min(history.length, count(settings.maxScanDepth, WI_MAX_SCAN_DEPTH));
+  const min = count(settings.minActivations);
+  const maxPasses = Math.max(1, count(settings.maxRecursion, WI_MAX_RECURSION_STEPS));
+  const delayedLevels = [...levels].sort((a, b) => a - b);
+  let levelIndex = 0;
+  let passes = 0;
+
+  // 每次扫描按深度复用文本，避免每个条目各自拼一次长历史和递归正文。
+  function sweep(mode: 'initial' | 'recursive' | 'expand'): boolean {
+    const texts = new Map<number, { raw: string; lower: string }>();
+    const matches: Candidate[] = [];
+    const isRecursive = mode === 'recursive';
+    const bufferSize = recursive.length;
+    for (const item of candidates) {
+      const { entry, uid, group, sticky, level } = item;
+      if (done.has(uid) || (group && takenGroups.has(group))) continue;
+      if (isRecursive && entry.excludeRecursion) continue;
+      if (level && (!isRecursive || level > delayedLevels[levelIndex])) continue;
+      if (mode === 'expand' && item.depth != null) continue;
+      const size = item.depth ?? depth;
+      if (!texts.has(size)) {
+        const parts = history.slice(0, size);
+        if (isRecursive) parts.push(...recursive);
+        const raw = parts.join('\n');
+        texts.set(size, { raw, lower: raw.toLowerCase() });
+      }
+      const text = texts.get(size)!;
+      const matchesKey = (key: string) => matchWorldInfoKey(text.raw, key, entry, text.lower);
+      if (item.excluded.some(matchesKey)) continue;
+      const vector = entry.vectorized && options.vectorMatches?.has(uid);
+      if (!sticky && !entry.constant) {
+        if (!vector && !item.primary.some(matchesKey)) continue;
+        if (!matchesSecondary(entry, item.secondary, matchesKey)) continue;
+      }
+      // 同一轮只投一次概率，不能被递归或扩窗反复重抽。显式关闭优先于历史概率值。
+      const prob = toFiniteNumber(entry.probability ?? 100, 100);
+      if (!sticky && entry.useProbability !== false && prob < 100 && (prob <= 0 || random() * 100 >= prob)) {
+        skip(uid, 'probability');
+        continue;
+      }
+      matches.push(item);
+    }
+
+    for (const { entry, uid, group, sticky } of groupWinners(matches, random)) {
+      if (done.has(uid)) continue;
+      const content = options.resolveContent?.(entry.content) ?? entry.content;
+      done.add(uid);
+      if (!content.trim()) continue;
+      const tokens = estimateWorldBookTokens(content, entry.position === world_info_position.atDepth);
+      if (!budget.admit(entry.bookId ?? 'world', tokens, entry.ignoreBudget === true)) {
+        skip(uid, 'budget');
+        continue;
+      }
+      if (group) takenGroups.add(group);
+      const reason = sticky ? 'sticky' : entry.constant ? 'constant'
+        : entry.vectorized && options.vectorMatches?.has(uid) ? 'vector' : isRecursive ? 'recursive' : 'keyword';
+      hits.push({ uid, reason, tokens });
+      activated.push(content === entry.content ? entry : { ...entry, content });
+      if (!sticky && (count(entry.sticky) > 1 || count(entry.cooldown))) timers.set(uid, turn);
+      if (!entry.preventRecursion) recursive.push(content);
+    }
+    for (const { uid } of matches) if (!done.has(uid)) skip(uid, 'group');
+    return recursive.length > bufferSize;
+  }
+
+  let hasSeeds = sweep('initial');
+  while (true) {
+    // 一条阻止下游递归的条目只收回自己的正文，不影响同轮其他链。
+    while (hasSeeds && ++passes < maxPasses) {
+      hasSeeds = sweep('recursive');
+      if (!hasSeeds && levelIndex + 1 < delayedLevels.length) {
+        levelIndex++;
+        hasSeeds = true;
+      }
+    }
+    if (activated.length >= min || depth >= maxDepth) break;
+    depth++;
+    hasSeeds = sweep('expand');
+  }
+
+  return {
+    entries: activated.sort(compareWorldInfoEntriesBySendOrder),
+    record: { turn, limit: budget.limit, used: budget.used, exempt: budget.exempt, hits, skipped, timers: [...timers] },
+  };
+}
+
 export function scanWorldInfo(
   chatHistory: ScanMessage[],
   worldInfoPack: WorldInfoPack,
   globalScanData = '',
-  runtimeOptions: WorldInfoScanOptions = {},
+  options: WorldInfoScanOptions = {},
 ): WorldInfoEntry[] {
-  const entries = Array.isArray(worldInfoPack?.entries) ? worldInfoPack.entries : [];
-  if (entries.length === 0) return [];
-
-  const safeRuntime = runtimeOptions && typeof runtimeOptions === 'object' && !Array.isArray(runtimeOptions)
-    ? runtimeOptions
-    : {};
-  const surroundingNpcNames = Array.isArray(safeRuntime.surroundingNpcNames)
-    ? safeRuntime.surroundingNpcNames
-    : [];
-  const defaultScanDepth = Number.isFinite(Number(safeRuntime.scanDepth))
-    ? Math.max(0, Number(safeRuntime.scanDepth))
-    : WI_DEFAULT_SCAN_DEPTH;
-  const maxRecursion = Number.isFinite(Number(safeRuntime.maxRecursion))
-    ? Math.max(1, Number(safeRuntime.maxRecursion))
-    : WI_MAX_RECURSION_STEPS;
-
-  const scanner = new WIScanner(chatHistory);
-  const allActivated: WorldInfoEntry[] = [];
-  let pass = 0;
-  let hasNew = true;
-
-  while (hasNew && pass < maxRecursion) {
-    pass += 1;
-    hasNew = false;
-    const passActivated: WorldInfoEntry[] = [];
-
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i];
-      if (!entry) continue;
-      // 启用状态
-      if (entry.disable === true || entry.enabled === false) continue;
-      // 已激活
-      const uid = getEntryUid(entry, i);
-      if (scanner.activatedUids.has(uid)) continue;
-      // 第二轮起跳过 excludeRecursion 条目
-      if (pass > 1 && entry.excludeRecursion === true) continue;
-      // 人物书自动抑制（不在场角色不注入其专属条目）
-      if (safeRuntime.suppressCharacterEntry && safeRuntime.suppressCharacterEntry(entry, surroundingNpcNames)) continue;
-
-      const scanText = scanner.buildScanTextForEntry(entry, defaultScanDepth, globalScanData);
-      if (!scanner.checkEntry(entry, scanText)) continue;
-
-      passActivated.push(entry);
-    }
-
-    if (passActivated.length === 0) break;
-
-    // 分组互斥
-    const winners = resolveGroupExclusions(passActivated);
-    let shouldPreventRecursion = false;
-
-    for (const entry of winners) {
-      const uid = getEntryUid(entry, entries.indexOf(entry));
-      if (scanner.activatedUids.has(uid)) continue;
-      scanner.activatedUids.add(uid);
-      allActivated.push(entry);
-
-      // 递归注入：把内容加入下一轮扫描文本
-      if (entry.excludeRecursion !== true) {
-        if (typeof entry.content === 'string' && entry.content.trim()) {
-          scanner.recurseBuffer.push(entry.content);
-        }
-      }
-
-      // 处理递归控制逻辑
-      if (entry.preventRecursion === true) {
-        shouldPreventRecursion = true;
-      } else if (entry.excludeRecursion !== true) {
-        hasNew = true;
-      }
-    }
-
-    // 如果当前轮有条目阻止递归，立即终止下一轮的触发
-    if (shouldPreventRecursion) {
-      hasNew = false;
-    }
-  }
-
-  // 按发送顺序排序
-  allActivated.sort(compareWorldInfoEntriesBySendOrder);
-  return allActivated;
+  return scanWorldInfoDetailed(chatHistory, worldInfoPack, globalScanData, options).entries;
 }

@@ -1,0 +1,264 @@
+/* ═══════════════════════════════════════════════
+   星海夜航 · title and hall chrome over the 3D night scene
+   (VoidScene.tsx → ui/void/scene). Scoped to .pl-entry-root.is-void, which
+   StartScreen sets for the night theme. Rules under :has(.vd-scene.is-ready)
+   apply only while the WebGL scene draws: the 3D star chart then carries the
+   orbit, the ley lines and the core sun, so the 2D astrolabe and the SVG
+   lines step back. Without WebGL the night look of planar-entry.css stays.
+   Light source: the sun rising behind the hive world (lower left).
+   Motion: transform / opacity only.
+   ═══════════════════════════════════════════════ */
+
+.pl-entry-root.is-void {
+  --vd-gold: 227, 194, 126;
+  --vd-gold-hi: 255, 236, 196;
+  --vd-ink: 2, 3, 8;
+  background: #010104;
+}
+/* The scene flashes at its own cut; the HTML flash only softens the hand-over. */
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-entry-flash {
+  background: radial-gradient(circle at 50% 50%, rgba(236, 244, 255, .7) 0%, rgba(190, 214, 255, .25) 30%, transparent 66%);
+}
+
+/* ─── Title screen ─── */
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-home__nebula,
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-home__astro { display: none; }
+.pl-entry-root.is-void .pl-home__veil {
+  width: min(1240px, 100vw); height: min(560px, 74vh);
+  background: radial-gradient(ellipse 48% 44% at 50% 50%, rgba(var(--vd-ink), .68) 0%, rgba(var(--vd-ink), .42) 50%, transparent 78%);
+}
+.pl-entry-root.is-void .pl-home__title { top: -3.5vh; gap: 12px; }
+.pl-entry-root.is-void .pl-home__eyebrow {
+  display: inline-flex; align-items: center; gap: 16px; white-space: nowrap;
+  color: rgba(var(--vd-gold), .88); font-size: 11px; letter-spacing: .52em;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .9);
+}
+.pl-entry-root.is-void .pl-home__eyebrow::before,
+.pl-entry-root.is-void .pl-home__eyebrow::after {
+  content: ''; width: clamp(24px, 5vw, 64px); height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(var(--vd-gold), .75));
+}
+.pl-entry-root.is-void .pl-home__eyebrow::after { background: linear-gradient(270deg, transparent, rgba(var(--vd-gold), .75)); }
+/* Struck gold: a bright crown, a dark band below the middle, a warm lower rim. */
+.pl-entry-root.is-void .pl-home__latin {
+  background: linear-gradient(180deg, #fff7de 0%, #f4d796 28%, #cf9f50 52%, #8c6226 70%, #b98a45 84%, #f0d08e 100%);
+  -webkit-background-clip: text; background-clip: text;
+  filter: drop-shadow(0 1px 0 rgba(36, 20, 4, .95)) drop-shadow(0 8px 24px rgba(0, 0, 0, .8)) drop-shadow(0 0 42px rgba(232, 168, 84, .2));
+}
+.pl-entry-root.is-void .pl-home__latin--sub {
+  background: linear-gradient(180deg, #f6e7c4 0%, #d9b36c 60%, #9b7334 100%);
+  -webkit-background-clip: text; background-clip: text;
+  opacity: .92;
+}
+.pl-entry-root.is-void .pl-home__cn {
+  margin-top: 16px; color: #f1e8d4;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, .95), 0 0 2px rgba(0, 0, 0, .9);
+}
+.pl-entry-root.is-void .pl-home__motto { color: rgba(226, 232, 246, .9); text-shadow: 0 1px 4px rgba(0, 0, 0, .95), 0 0 14px rgba(0, 0, 0, .9); }
+/* Rule: hairlines out of a four-pointed navigator's star. */
+.pl-entry-root.is-void .pl-home__rule { width: min(460px, 72vw); gap: 12px; }
+.pl-entry-root.is-void .pl-home__rule::before { background: linear-gradient(90deg, transparent, rgba(var(--vd-gold), .8)); }
+.pl-entry-root.is-void .pl-home__rule::after { background: linear-gradient(270deg, transparent, rgba(var(--vd-gold), .8)); }
+.pl-entry-root.is-void .pl-home__rule span {
+  width: 13px; height: 13px; border: 0; transform: none;
+  background: linear-gradient(135deg, #fff4d2, #d8ab5c 55%, #8c6226);
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+}
+
+/* Start plaque: a chamfered gilt bar with a dark glass face. */
+.pl-entry-root.is-void .pl-home__actions { bottom: max(4.4vh, 30px); }
+.pl-entry-root.is-void .pl-home__start {
+  padding: 15px 46px 16px; white-space: nowrap;
+  color: #f6e3b4; font: 500 13.5px/1 var(--pl-font-ui); letter-spacing: .6em; text-indent: .6em;
+  text-shadow: 0 0 12px rgba(255, 196, 120, .5);
+  animation: none;
+  transition: transform .4s var(--pl-ease);
+}
+.pl-entry-root.is-void .pl-home__start > span:last-child { position: relative; z-index: 1; animation: pl-blink 3.2s ease-in-out infinite; }
+.pl-entry-root.is-void .pl-home__start::before {
+  content: ''; position: absolute; inset: -22px -40px; z-index: -1;
+  background: radial-gradient(closest-side, rgba(255, 186, 104, .2), transparent);
+  animation: vd-breathe 3.6s ease-in-out infinite;
+}
+.pl-entry-root.is-void .pl-home__start-ring {
+  inset: 0; border: 0; border-radius: 0;
+  background: linear-gradient(90deg, rgba(150, 108, 46, .3), rgba(244, 212, 148, .95) 50%, rgba(150, 108, 46, .3));
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
+}
+.pl-entry-root.is-void .pl-home__start-ring::after {
+  content: ''; position: absolute; inset: 1px;
+  background: linear-gradient(180deg, rgba(20, 20, 30, .9), rgba(5, 5, 10, .94));
+  clip-path: polygon(13.5px 0, calc(100% - 13.5px) 0, 100% 50%, calc(100% - 13.5px) 100%, 13.5px 100%, 0 50%);
+}
+.pl-entry-root.is-void .pl-home__start:hover { transform: translateY(-2px); }
+.pl-entry-root.is-void .pl-home__start:hover .pl-home__start-ring { inset: 0; background: linear-gradient(90deg, rgba(190, 140, 60, .5), #fff1cc 50%, rgba(190, 140, 60, .5)); }
+.pl-entry-root.is-void .pl-home__start:focus-visible { outline: none; }
+.pl-entry-root.is-void .pl-home__start:focus-visible .pl-home__start-ring { background: linear-gradient(90deg, rgba(143, 227, 234, .6), #e9fbff 50%, rgba(143, 227, 234, .6)); }
+@keyframes vd-breathe { 0%, 100% { opacity: .55; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.04); } }
+.pl-entry-root.is-void .pl-home__version { color: rgba(206, 214, 232, .5); }
+@media (max-width: 560px) {
+  .pl-entry-root.is-void .pl-home__eyebrow { gap: 10px; font-size: 10px; letter-spacing: .3em; text-indent: .3em; }
+  .pl-entry-root.is-void .pl-home__eyebrow::before, .pl-entry-root.is-void .pl-home__eyebrow::after { width: 18px; }
+  .pl-entry-root.is-void .pl-home__start { padding: 14px 34px 15px; letter-spacing: .45em; text-indent: .45em; font-size: 13px; }
+  .pl-entry-root.is-void .pl-home__actions { bottom: max(11vh, 84px); }
+}
+/* At 44px "OMNI·PLANE" breaks after the dot below ~390px. */
+@media (max-width: 400px) {
+  .pl-entry-root.is-void .pl-home__latin:not(.pl-home__latin--sub) { font-size: min(44px, 11.2vw); }
+}
+/* Landscape phones: without this the motto runs into the start plaque. */
+@media (max-height: 480px) {
+  .pl-entry-root.is-void .pl-home__title { gap: 6px; }
+  .pl-entry-root.is-void .pl-home__latin--sub { font-size: clamp(14px, 2vw, 22px); }
+  .pl-entry-root.is-void .pl-home__cn { margin-top: 6px; }
+}
+
+/* ─── Hall ─── */
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-stage__lines { opacity: 0; transition: opacity .9s var(--pl-ease); }
+.pl-entry-root.is-void .pl-hall__echoes img { filter: blur(40px) saturate(1.1) brightness(.5); }
+.pl-entry-root.is-void .pl-hall__echoes img.is-on { opacity: .2; }
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-hall__vignette {
+  background: radial-gradient(ellipse 86% 80% at 50% 50%, transparent 56%, rgba(var(--vd-ink), .66) 100%);
+}
+
+/* Core: the scene's sun burns under it. Hover / focus draws a gilded sighting ring
+   with a turning tick band around it. */
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core .pl-astro { opacity: 0; }
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core:hover { filter: none; }
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core:focus-visible { outline: none; }
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core::before,
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core::after {
+  content: ''; position: absolute; border-radius: 50%; pointer-events: none;
+}
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core::before {
+  inset: 16%;
+  box-shadow: inset 0 0 0 1px rgba(var(--vd-gold), .85), inset 0 0 0 4px rgba(var(--vd-ink), .35), inset 0 0 0 5px rgba(143, 227, 234, .35), 0 0 28px rgba(255, 196, 120, .3);
+  opacity: 0; transform: scale(.92);
+  transition: opacity .5s var(--pl-ease), transform .7s var(--pl-ease);
+}
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core::after {
+  inset: 9%;
+  background: repeating-conic-gradient(from 0deg, rgba(var(--vd-gold), .85) 0deg .7deg, transparent .7deg 5deg);
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - 9px), #000 calc(100% - 8px) calc(100% - 2px), transparent calc(100% - 1px));
+  mask: radial-gradient(circle closest-side, transparent calc(100% - 9px), #000 calc(100% - 8px) calc(100% - 2px), transparent calc(100% - 1px));
+  opacity: 0;
+  transition: opacity .6s var(--pl-ease);
+  animation: pl-spin 90s linear infinite;
+}
+.pl-entry-root.is-void .pl-core:is(:hover, :focus-visible)::before { opacity: 1; transform: none; }
+.pl-entry-root.is-void .pl-core:is(:hover, :focus-visible)::after { opacity: .85; }
+.pl-entry-root.is-void .pl-core:focus-visible::before { box-shadow: inset 0 0 0 2px rgba(143, 227, 234, .9), inset 0 0 0 5px rgba(var(--vd-ink), .4), 0 0 28px rgba(143, 227, 234, .35); }
+/* Label: a small chamfered hololith plate under the sun. */
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core__label {
+  top: 76%; isolation: isolate;
+  padding: 6px 20px 7px; border-radius: 0;
+  background: linear-gradient(90deg, rgba(var(--vd-gold), .15), rgba(var(--vd-gold), .7) 50%, rgba(var(--vd-gold), .15));
+  clip-path: polygon(9px 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 9px 100%, 0 50%);
+  transition: transform .5s var(--pl-ease);
+}
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-core__label::before {
+  content: ''; position: absolute; inset: 1px; z-index: -1;
+  background: linear-gradient(180deg, rgba(12, 13, 22, .9), rgba(4, 5, 10, .94));
+  clip-path: polygon(8.5px 0, calc(100% - 8.5px) 0, 100% 50%, calc(100% - 8.5px) 100%, 8.5px 100%, 0 50%);
+}
+.pl-entry-root.is-void .pl-core:hover .pl-core__label { transform: translateX(-50%) translateY(-2px); }
+.pl-entry-root.is-void .pl-core__label small { color: rgba(var(--vd-gold), .9); font-family: var(--pl-font-ui); letter-spacing: .4em; }
+.pl-entry-root.is-void .pl-core__label b { color: #f1e8d4; }
+
+/* World lenses: gothic viewports in gilt frames over the chart's medallions, a
+   skull-cog boss at each apex and a purity seal pinned to one foot. */
+.pl-entry-root.is-void .pl-lens__button { border-radius: 0; }
+.pl-entry-root.is-void .pl-lens__ring {
+  inset: -13% 3% -3%; border: 0; border-radius: 0; animation: none;
+  -webkit-mask: none; mask: none;
+  clip-path: polygon(0.0% 100.0%, 0.0% 44.1%, 0.8% 36.6%, 3.0% 29.3%, 6.6% 22.5%, 11.6% 16.3%, 17.7% 10.9%, 24.9% 6.5%, 32.8% 3.1%, 41.2% 0.9%, 50.0% 0.0%, 58.8% 0.9%, 67.2% 3.1%, 75.1% 6.5%, 82.3% 10.9%, 88.4% 16.3%, 93.4% 22.5%, 97.0% 29.3%, 99.2% 36.6%, 100.0% 44.1%, 100.0% 100.0%);
+  background: linear-gradient(152deg, #fff0c4 0%, #d5a95c 20%, #7c5722 44%, #c99a4c 62%, #f7dc9a 74%, #8a6128 100%);
+  transition: inset .45s var(--pl-ease), filter .35s;
+}
+.pl-entry-root.is-void .pl-lens__ring::after {
+  content: ''; position: absolute; inset: 4px;
+  clip-path: polygon(0.0% 100.0%, 0.0% 44.1%, 0.8% 36.6%, 3.0% 29.3%, 6.6% 22.5%, 11.6% 16.3%, 17.7% 10.9%, 24.9% 6.5%, 32.8% 3.1%, 41.2% 0.9%, 50.0% 0.0%, 58.8% 0.9%, 67.2% 3.1%, 75.1% 6.5%, 82.3% 10.9%, 88.4% 16.3%, 93.4% 22.5%, 97.0% 29.3%, 99.2% 36.6%, 100.0% 44.1%, 100.0% 100.0%);
+  background: #07070d;
+}
+.pl-entry-root.is-void .pl-lens__disc {
+  inset: -13% 3% -3%; border: 0; border-radius: 0; box-shadow: none;
+  clip-path: polygon(0.0% 100.0%, 0.0% 44.1%, 0.8% 36.6%, 3.0% 29.3%, 6.6% 22.5%, 11.6% 16.3%, 17.7% 10.9%, 24.9% 6.5%, 32.8% 3.1%, 41.2% 0.9%, 50.0% 0.0%, 58.8% 0.9%, 67.2% 3.1%, 75.1% 6.5%, 82.3% 10.9%, 88.4% 16.3%, 93.4% 22.5%, 97.0% 29.3%, 99.2% 36.6%, 100.0% 44.1%, 100.0% 100.0%);
+  background: #07070d;
+  transform: scale(.9);
+  transition: transform .45s var(--pl-ease);
+}
+.pl-entry-root.is-void .pl-lens__disc img { filter: saturate(1.06) contrast(1.08) brightness(.96); }
+.pl-entry-root.is-void .pl-lens:hover .pl-lens__disc img { filter: saturate(1.2) contrast(1.1) brightness(1.1); }
+/* Old glass: a slanting glint, a dark sill and a shaded rim. */
+.pl-entry-root.is-void .pl-lens__shine {
+  border-radius: 0; mix-blend-mode: normal;
+  background:
+    linear-gradient(122deg, rgba(255, 255, 255, .34) 0%, rgba(255, 255, 255, .08) 24%, transparent 25%),
+    linear-gradient(0deg, rgba(4, 4, 10, .55) 0%, transparent 28%),
+    radial-gradient(ellipse 72% 70% at 50% 52%, transparent 60%, rgba(4, 4, 10, .7) 100%);
+}
+.pl-entry-root.is-void .pl-lens__button::before,
+.pl-entry-root.is-void .pl-lens__button::after { content: ''; position: absolute; z-index: 2; pointer-events: none; background: center / contain no-repeat; }
+.pl-entry-root.is-void .pl-lens__button::before {
+  left: 50%; top: -13%; width: max(20px, 24%); aspect-ratio: 1; transform: translate(-50%, -52%);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-17 -17 34 34'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fbe9ba'/%3E%3Cstop offset='.45' stop-color='%23c99b4e'/%3E%3Cstop offset='1' stop-color='%236d4c1c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='url(%23g)'%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(0)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(36)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(72)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(108)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(144)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(180)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(216)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(252)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(288)'/%3E%3Crect x='-2' y='-16' width='4' height='5' transform='rotate(324)'/%3E%3Ccircle r='12'/%3E%3C/g%3E%3Ccircle r='9.4' fill='%230b0a10'/%3E%3Cpath fill='%23e7d6a8' d='M0-7.2c4 0 6.4 2.6 6.4 5.8 0 2-.9 3.3-2.2 4.1v2.6c0 .6-.4 1-1 1h-6.4c-.6 0-1-.4-1-1V2.7c-1.3-.8-2.2-2.1-2.2-4.1 0-3.2 2.4-5.8 6.4-5.8z'/%3E%3Cg fill='%230b0a10'%3E%3Ccircle cx='-2.7' cy='-.9' r='1.75'/%3E%3Ccircle cx='2.7' cy='-.9' r='1.75'/%3E%3Cpath d='M0 1l1 2h-2z'/%3E%3Cpath d='M-1.6 4.4h.7v1.9h-.7zM.9 4.4h.7v1.9H.9z'/%3E%3C/g%3E%3C/svg%3E");
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .85));
+}
+.pl-entry-root.is-void .pl-lens__button::after {
+  right: -2%; bottom: -17%; width: 17%; aspect-ratio: 24 / 44;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 44'%3E%3Cg transform='rotate(9 8 10)'%3E%3Cpath fill='%23d8c795' d='M5 9h6v27l-3-2.5-3 2.5z'/%3E%3Crect x='6' y='14' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='17' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='20' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='23' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='26' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='29' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='6' y='32' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3C/g%3E%3Cg transform='rotate(-7 15 10)'%3E%3Cpath fill='%23d8c795' d='M12 9h6v31l-3-2.5-3 2.5z'/%3E%3Crect x='13' y='14' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='17' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='20' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='23' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='26' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='29' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='32' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3Crect x='13' y='35' width='4' height='1' fill='%234a3b1e' opacity='.7'/%3E%3C/g%3E%3Ccircle cx='12' cy='10' r='8' fill='%238d1014'/%3E%3Ccircle cx='12' cy='10' r='5' fill='none' stroke='%23d4575a' stroke-width='1.1'/%3E%3Cpath d='M12 6.6v6.8M9.4 9h5.2' stroke='%23f0a0a0' stroke-width='1.2'/%3E%3C/svg%3E");
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .8));
+}
+.pl-entry-root.is-void .pl-lens.is-left .pl-lens__button::after { right: auto; left: -2%; }
+.pl-entry-root.is-void .pl-lens:hover .pl-lens__ring,
+.pl-entry-root.is-void .pl-lens:focus-within .pl-lens__ring { inset: -15% 1% -4%; filter: brightness(1.14); }
+.pl-entry-root.is-void .pl-lens:hover .pl-lens__disc,
+.pl-entry-root.is-void .pl-lens:focus-within .pl-lens__disc { transform: scale(.93); }
+.pl-entry-root.is-void .pl-lens.is-selected .pl-lens__ring { filter: brightness(1.22) drop-shadow(0 0 10px rgba(255, 204, 120, .55)); }
+.pl-entry-root.is-void .pl-lens__button:focus-visible .pl-lens__ring { box-shadow: none; background: linear-gradient(152deg, #e9fbff, #4fb4c4 45%, #c9f4fa 74%, #2e7886); }
+.pl-entry-root.is-void .pl-lens__halo { pointer-events: none; inset: -38%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 46%, transparent) 0%, color-mix(in srgb, var(--accent) 14%, transparent) 36%, transparent 62%); opacity: .42; }
+.pl-entry-root.is-void .pl-lens:hover .pl-lens__halo,
+.pl-entry-root.is-void .pl-lens.is-selected .pl-lens__halo { opacity: .9; }
+.pl-entry-root.is-void .pl-lens__code {
+  border-radius: 0; padding: 3px 11px; top: -24px; z-index: 3;
+  /* Hidden until hover, and it reaches up over the lens above on landscape phones. */
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(14, 15, 24, .94), rgba(5, 5, 10, .96));
+  box-shadow: inset 0 0 0 1px rgba(var(--vd-gold), .5);
+  color: rgba(var(--vd-gold-hi), .92);
+}
+.pl-entry-root.is-void .pl-lens:hover .pl-lens__code,
+.pl-entry-root.is-void .pl-lens.is-selected .pl-lens__code { top: calc(-13% - 30px); }
+
+/* Captions: engraved plates, chamfered like the pager, legible over any floor. */
+.pl-entry-root.is-void .pl-lens__name { color: #f4ead2; text-shadow: 0 2px 10px rgba(0, 0, 0, .9); }
+.pl-entry-root.is-void .pl-lens__caption small { color: rgba(196, 208, 238, .78); text-shadow: none; }
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-lens__caption {
+  top: calc(100% + 13px); width: max-content; max-width: 176%; isolation: isolate;
+  padding: 5px 20px 6px; gap: 3px;
+  background: linear-gradient(90deg, rgba(var(--vd-gold), .12), rgba(var(--vd-gold), .62) 50%, rgba(var(--vd-gold), .12));
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%);
+}
+.pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-lens__caption::before {
+  content: ''; position: absolute; inset: 1px; z-index: -1;
+  background: linear-gradient(180deg, rgba(13, 14, 26, .9), rgba(5, 5, 11, .93));
+  clip-path: polygon(9.5px 0, calc(100% - 9.5px) 0, 100% 50%, calc(100% - 9.5px) 100%, 9.5px 100%, 0 50%);
+}
+.pl-entry-root.is-void .pl-lens.is-selected .pl-lens__name { color: rgb(var(--vd-gold-hi)); }
+.pl-entry-root.is-void .pl-lens.is-dimmed { filter: saturate(.55) brightness(.7); }
+.pl-entry-root.is-void .pl-lens--empty .pl-lens__ring { background: linear-gradient(152deg, rgba(143, 227, 234, .75), rgba(60, 96, 120, .4) 50%, rgba(143, 227, 234, .6)); }
+.pl-entry-root.is-void .pl-lens--empty .pl-lens__disc { background: radial-gradient(circle at 50% 40%, rgba(34, 62, 90, .86), rgba(7, 9, 18, .92)); }
+.pl-entry-root.is-void .pl-lens--empty .pl-lens__button::after { display: none; }
+
+/* Narrow phones: keep a five-character name ("凡人修仙传") on one line and its
+   plate on screen; longer names split evenly. */
+@media (max-width: 400px) {
+  .pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-lens__caption { padding-inline: 13px; max-width: 164%; }
+  .pl-entry-root.is-void .pl-lens__name { gap: 4px; letter-spacing: .02em; text-wrap: balance; }
+}
+@media (max-width: 340px) {
+  .pl-entry-root.is-void:has(.vd-scene.is-ready) .pl-lens__caption { padding-inline: 10px; }
+  .pl-entry-root.is-void .pl-lens__name { font-size: 12px; letter-spacing: 0; }
+  /* Otherwise the wordmark runs under the first nav button. */
+  .pl-entry-root.is-void .pl-brand__text b { font-size: 11px; letter-spacing: .02em; }
+}

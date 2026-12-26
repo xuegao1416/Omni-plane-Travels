@@ -2,15 +2,13 @@
 import type { SurvivalRecipe } from '../modules/schema';
 
 /**
- * 解析关键词输入，支持中文逗号、英文逗号、换行
+ * 编辑器和世界书导入共用。完整的 /正则/flags 内允许竖线和量词里的逗号。
  */
-export function parseKeywordInput(input: string | string[] | undefined): string[] {
-  if (!input) return [];
-  if (Array.isArray(input)) return input.filter(Boolean);
-  return input
-    .split(/[,，\n]/)
-    .map(s => s.trim())
-    .filter(Boolean);
+export function parseKeywordInput(input: unknown): string[] {
+  if (Array.isArray(input)) return input.map(s => String(s ?? '').trim()).filter(Boolean);
+  if (typeof input !== 'string') return [];
+  const keys = input.match(/[ \t]*\/(?:\\.|[^/\\\r\n])+\/[a-z]*(?=[ \t]*(?:[,，|｜\r\n]|$))|[^,，|｜\r\n]+/gi);
+  return keys?.map(s => s.trim()).filter(Boolean) ?? [];
 }
 
 /**

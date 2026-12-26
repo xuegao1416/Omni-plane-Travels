@@ -2,6 +2,7 @@ import { getDB, DIRECTOR_DEFINITIONS_STORE, DIRECTOR_JOBS_STORE } from '../stora
 import type { DirectorDefinition } from './definitionTypes';
 import { contentHash, type DirectorCompileJob } from './definitionCompiler';
 import { validateDirectorDefinition, validateDirectorDraft, type DirectorDraft } from './definitionSchema';
+import { getBuiltinDirectorDefinition, listBuiltinDirectorDefinitions } from '../data/directors';
 
 export const directorDefinitionKey = (id: string, version: string) => JSON.stringify([id, version]);
 export interface DirectorDefinitionRecord { id: string; definition: DirectorDefinition }
@@ -9,6 +10,15 @@ export interface DirectorDefinitionRecord { id: string; definition: DirectorDefi
 /** Immutable content version. Concurrent imports can only insert identical content. */
 export async function saveDirectorDefinition(definition: DirectorDefinition): Promise<void> {
   validateDirectorDefinition(definition);
+  const builtin = getBuiltinDirectorDefinition(definition.id, definition.version);
+  if (builtin) {
+    const { createdAt: builtinTime, ...builtinContent } = builtin;
+    const { createdAt: incomingTime, ...incomingContent } = definition;
+    if (contentHash(builtinContent) !== contentHash(incomingContent)) {
+      throw new Error(`该内置剧情版本禁止覆盖：${definition.title}（${definition.id} / ${definition.version}）。请保存为新的修订版本。`);
+    }
+    return;
+  }
   const db = await getDB();
   const tx = db.transaction(DIRECTOR_DEFINITIONS_STORE, 'readwrite');
   const key = directorDefinitionKey(definition.id, definition.version);
@@ -27,13 +37,24 @@ export async function saveDirectorDefinition(definition: DirectorDefinition): Pr
 export async function getDirectorDefinition(id: string, version: string): Promise<DirectorDefinition | undefined> {
   const db = await getDB();
   const record: DirectorDefinitionRecord | undefined = await db.get(DIRECTOR_DEFINITIONS_STORE, directorDefinitionKey(id, version));
-  return record && validateDirectorDefinition(record.definition);
+  if (record) return validateDirectorDefinition(record.definition);
+  return getBuiltinDirectorDefinition(id, version);
 }
 
 export async function listDirectorDefinitions(id?: string): Promise<DirectorDefinition[]> {
   const db = await getDB();
   const records: DirectorDefinitionRecord[] = await db.getAll(DIRECTOR_DEFINITIONS_STORE);
-  return records.map(r => validateDirectorDefinition(r.definition)).filter(d => !id || d.id === id).sort((a, b) => b.createdAt - a.createdAt);
+  const merged = new Map<string, DirectorDefinition>();
+  for (const definition of listBuiltinDirectorDefinitions(id)) {
+    merged.set(directorDefinitionKey(definition.id, definition.version), definition);
+  }
+  for (const record of records) {
+    const definition = validateDirectorDefinition(record.definition);
+    if (!id || definition.id === id) {
+      merged.set(directorDefinitionKey(definition.id, definition.version), definition);
+    }
+  }
+  return [...merged.values()].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function saveDirectorAuthorRevision(base: DirectorDefinition, changes: DirectorDraft): Promise<DirectorDefinition> {

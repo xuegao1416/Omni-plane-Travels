@@ -21,6 +21,8 @@ export interface ChatMessage {
   snapshot?: unknown;
   snapshotTime?: number;
   memoryCheckpointId?: string;
+  /** 成功正文实际用到的世界书条目与计时，不含世界书正文。 */
+  worldBook?: import('../worldbook/worldInfoEngine').WorldBookTurnRecord;
   /** 世界演化引擎快照 ID */
   simulationSnapshotId?: string;
   /** Only unfinished accepted work; restored with its owning save, never global sessionStorage. */

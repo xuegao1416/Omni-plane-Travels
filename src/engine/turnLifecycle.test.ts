@@ -10,6 +10,14 @@ import { STORAGE_KEYS } from '../config/storageKeys';
 import { useSaveStore } from '../stores/saveStore';
 import { loadGame, deleteSave } from '../storage/db';
 import { recoveryVersion } from './turnRecovery';
+import { WORLDS, worldSnapshotForSave } from '../data/worldLoader';
+import { applyWorld, loadWorldBook } from './worldPersonality';
+import { loadDefs } from '../components/game/panels/inGameWorldBook/utils';
+import { mapEntries } from '../components/game/panels/worldBook/utils';
+import { createNewSessionManager } from './sessionInitialization';
+import type { CombatEncounterRequest } from '../gameplay/protocols';
+import { GRAPHICAL_COMBAT_BOUNDARY } from './turn/prompt';
+import { getRateLimitInterval, setRateLimitInterval } from '../api/rateLimiter';
 
 function mountEngine(): GameEngine {
   let engine!: GameEngine;
@@ -21,17 +29,120 @@ function mountEngine(): GameEngine {
 }
 
 function setup() {
+  const interval = getRateLimitInterval();
+  setRateLimitInterval(1000);
   const oldStorage = globalThis.localStorage;
   const values = new Map<string, string>([[STORAGE_KEYS.PIPELINE_VARIABLE_ENABLED, 'false']]);
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); }, clear: () => values.clear(), key: index => [...values.keys()][index] ?? null, get length() { return values.size; } };
   const enabled = useMemoryStore.getState().config.enabled;
   useMemoryStore.getState().setConfig({ enabled: false });
-  return () => { globalThis.localStorage = oldStorage; useMemoryStore.getState().setConfig({ enabled }); };
+  return () => { globalThis.localStorage = oldStorage; useMemoryStore.getState().setConfig({ enabled }); setRateLimitInterval(interval); };
 }
 
 function response(text: string) {
   return new Response(JSON.stringify({ choices: [{ message: { content: `<contenttext>${text}</contenttext><TimeAdvance>{"minutes":10,"reason":"等待十分钟","evidence":"十分钟"}</TimeAdvance>` } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
 }
+
+/** 捕获真正发给两个提供方的消息，返回可通过本地校验的正文或变量。 */
+function captureGameplayRequests(story: string, update: object) {
+  const main: string[] = [], variable: string[] = [];
+  localStorage.setItem(STORAGE_KEYS.PIPELINE_VARIABLE_ENABLED, 'true');
+  localStorage.setItem(STORAGE_KEYS.PIPELINE_VARIABLE_DELAY, '0.001');
+  localStorage.setItem(STORAGE_KEYS.PIPELINE_VARIABLE_RETRIES, '1');
+  globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+    const messages = JSON.parse(String(init.body)).messages as Array<{ content: string }>;
+    const prompt = messages.map(message => message.content).join('\n');
+    if (prompt.includes('[当前变量快照]')) {
+      variable.push(prompt);
+      const content = '<UpdateVariable>' + JSON.stringify(update) + '</UpdateVariable>';
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { headers: { 'content-type': 'application/json' } });
+    }
+    if (prompt.includes('角色认知防火墙')) main.push(prompt);
+    return response(story);
+  }) as unknown as typeof fetch;
+  return { main, variable };
+}
+
+test('无职业世界从学习到下一轮普通行动，正文和变量请求都能看到已掌握的异能', async () => {
+  const restore = setup(), oldFetch = globalThis.fetch;
+  try {
+    const world = WORLDS.find(w => w.id === 'wasteland_apocalypse')!;
+    const engine = mountEngine();
+    engine.reset(world);
+    const state = engine.variableManager.getState();
+    state.flags = { 异能觉醒: true };
+    state.玩家.物品栏.手枪 = { 品质: '普通', 数量: 1, 类型: '武器', 备注: '' };
+    engine.variableManager.setState(state);
+    const learned = captureGameplayRequests('你已经掌握了念力屏障。', { intents: [
+      { set: '玩家.技能系统.念力屏障', value: { 品质: '精良', 描述: '短暂挡下飞石', 类型: '异能' }, because: '学会了念力屏障' },
+    ] });
+    await engine.sendMessage('请导师教我。');
+    expect(learned.variable[0]).toContain('玩家.技能系统.技能名');
+    expect(engine.variableManager.getState().玩家.技能系统.念力屏障?.描述).toBe('短暂挡下飞石');
+    const next = captureGameplayRequests('你向前迈出一步。', { intents: [] });
+    await engine.sendMessage('我护住队友。');
+    for (const requests of [next.main, next.variable]) {
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain('异能已觉醒');
+      expect(requests[0]).toContain('念力屏障（异能） 短暂挡下飞石');
+      expect(requests[0]).toContain('手枪');
+      expect(requests[0]).not.toContain('属性:濒危');
+    }
+  } finally { globalThis.fetch = oldFetch; restore(); }
+});
+
+test('同一武侠存档的开关决定两个请求及最终战斗事件，正文和变量同时命中只发布一次', async () => {
+  const restore = setup(), oldFetch = globalThis.fetch;
+  const encounters: CombatEncounterRequest[] = [];
+  const off = eventBus.on(EVENTS.COMBAT_ENCOUNTER_REQUESTED, payload => { encounters.push(payload as CombatEncounterRequest); });
+  try {
+    const engine = mountEngine();
+    const world = WORLDS.find(w => w.id === 'wuxia_world')!;
+    const gameState = createNewSessionManager(world).getState();
+    for (const enabled of [true, false]) {
+      const modules = enabled ? world.modules!.filter(m => m.moduleId !== 'combat')
+        : world.modules!.map(m => m.moduleId === 'combat' ? { ...m, enabled: false } : m);
+      engine.loadSave({ id: 'old-wuxia', name: '测试', timestamp: 1, worldId: world.id, gameState,
+        messages: [], customWorld: { ...world, modules } });
+      // 模拟另一存档覆盖本地同名世界，当前旅程必须保持自己的设置。
+      localStorage.setItem(STORAGE_KEYS.CUSTOM_WORLDS, JSON.stringify([{ ...world,
+        modules: world.modules!.map(m => m.moduleId === 'combat' ? { ...m, enabled: !enabled } : m) }]));
+      const calls = captureGameplayRequests('山贼提刀向你劈来。', { intents: [], combatEncounterRequest: {
+        type: 'variable.hostile-action',
+        proposal: { schemaVersion: 2, id: 'bandits', context: '山贼提刀劈来', threatBand: 'matched',
+          allies: [], enemies: [{ id: 'bandit', identity: '山贼', temporary: true }], neutrals: [] },
+        hostileAction: { occurred: true, subjectId: 'player', targetId: 'bandit' },
+      } });
+      encounters.length = 0;
+      await engine.sendMessage('我拔剑迎战。');
+      expect(calls.main[0]?.includes(GRAPHICAL_COMBAT_BOUNDARY)).toBe(enabled);
+      expect(calls.variable[0]?.includes('可选 CombatEncounterRequest 契约')).toBe(enabled);
+      expect(encounters.map(request => request.proposal.id)).toEqual(enabled ? ['bandits'] : []);
+      const customWorld = worldSnapshotForSave(world.id, engine.variableManager.getBoundWorld());
+      engine.loadSave({ id: 'saved', name: '重读测试', timestamp: 2, worldId: world.id, gameState: engine.variableManager.getState(),
+        messages: [], customWorld });
+      expect(engine.variableManager.getState().v3?.featureFlags.combatEnabled).toBe(enabled);
+    }
+  } finally { off(); globalThis.fetch = oldFetch; restore(); }
+});
+
+test('同名世界的条目变化不会串入本次旅程的世界书、编辑器或存档', () => {
+  const restore = setup();
+  try {
+    const world = WORLDS.find(w => w.id === 'wuxia_world')!;
+    const entries = [{ uid: 123, key: ['旧剑'], comment: '碑文', content: '此剑来自前朝。', constant: true, order: 1, position: 'after_char' as const }];
+    const bound = { ...world, worldBookEntries: entries };
+    localStorage.setItem(STORAGE_KEYS.CUSTOM_WORLDS, JSON.stringify([{ id: world.id, worldBookEntries: [] }]));
+    const book = loadWorldBook();
+    applyWorld(book, world.id, bound);
+    expect(book.getEnabledEntries().map(entry => entry.content)).toEqual(['此剑来自前朝。']);
+    expect(mapEntries(world.id, bound)[0]?.content).toBe('此剑来自前朝。');
+    const copy = loadDefs(world.id, bound);
+    copy[0].content = '编辑草稿';
+    expect(worldSnapshotForSave(world.id, bound)?.worldBookEntries).toEqual(entries);
+    expect(bound.worldBookEntries[0].content).toBe('此剑来自前朝。');
+  } finally { restore(); }
+});
 
 test('reset discards late results and old finalizers cannot release the next turn', async () => {
   const restore = setup(), oldFetch = globalThis.fetch;

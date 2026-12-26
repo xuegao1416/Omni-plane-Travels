@@ -3,13 +3,14 @@ import { describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import baseline from './__fixtures__/mainPrompt.baseline.json';
 import { captureMainPrompts } from '../../scripts/fixtures/captureMainPrompts';
+import { GRAPHICAL_COMBAT_BOUNDARY } from './turn/prompt';
 
 /**
  * 回合编排拆分后的回归：用假模型在 6 个交接存档上各跑一回合，把发给正文模型的请求与重构起点 10b4eec
  * 的结果逐行比对（基线由 scripts/fixtures/captureMainPrompts.ts 在旧代码树上生成）。
  *
  * 规则：旧提示词的每一行都必须按原顺序出现；只允许多出玩法宿主的新块（【玩法状态】【玩法结算】【玩法线索】）。
- * 唯一的例外是荒岛世界旧版的“热态常驻层 / 当前资源”区块：资源模块重写后，同样的物资信息改由【玩法状态】给出。
+ * 荒岛世界旧版资源块改由【玩法状态】给出。另对三个存档精确校正旧版误报的濒危、段位及武侠战斗边界。
  */
 const NEW_BLOCK_LINE = /^(【玩法(状态|结算|线索)[^】]*】|- .+|)$/;
 const SUPERSEDED_START = '[叙事运行时上下文]';
@@ -92,7 +93,17 @@ describe('正文请求与重构起点逐段比对（假模型跑回合）', asyn
       const after = current[name];
       expect(after.map(message => message.role)).toEqual(before.map(message => message.role));
       expect(after.slice(1)).toEqual(before.slice(1));
-      const result = compare(before[0].content, after[0].content);
+      let expectedText = before[0].content;
+      if (name === '02-desire_metropolis.save.zip') expectedText = expectedText.replace('> 属性:濒危', '> 属性:体力 100/100');
+      if (name === '03-wuxia_world.save.zip') {
+        expectedText = expectedText.replace('> 属性:濒危｜成长:Lv.0/', '> 属性:气血 120/100｜成长:凡人/')
+          .replace('\n\n【权威时间裁决】', GRAPHICAL_COMBAT_BOUNDARY + '\n\n【权威时间裁决】');
+        expect(after[0].content).toContain(GRAPHICAL_COMBAT_BOUNDARY);
+      }
+      if (name === '04-wasteland_apocalypse.save.zip') {
+        expectedText = expectedText.replace('> 属性:濒危｜成长:Lv.0/', '> 属性:生命 80/100｜成长:凡人/');
+      }
+      const result = compare(expectedText, after[0].content);
       expect(result.lost).toEqual([]);
       expect(result.unexpected).toEqual([]);
       if (result.removed.length) {

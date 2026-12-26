@@ -1,9 +1,13 @@
-import type { ProfessionAbilityDef, ProfessionDef, ProfessionModuleSchema, SkillDef } from '../../modules/schema';
+import type { CombatActionDefinition, ProfessionAbilityDef, ProfessionDef, ProfessionModuleSchema, SkillDef } from '../../modules/schema';
 
 const node = (
   id: string, name: string, type: ProfessionAbilityDef['type'], description: string,
   prerequisites: string[] = [], extra: Partial<ProfessionAbilityDef> = {},
-): ProfessionAbilityDef => ({ id, name, type, description, prerequisites, pointCost: 1, maxRank: 1, ...extra });
+  action?: Omit<CombatActionDefinition, 'id' | 'name'>,
+): ProfessionAbilityDef => ({
+  id, name, type, description, prerequisites, pointCost: 1, maxRank: 1, ...extra,
+  ...(action ? { activation: { combatAction: { id, name, actionCost: 1, cooldownRounds: extra.cooldownTicks, ...action } } } : {}),
+});
 
 const path = (id: string, name: string, description: string, abilities: ProfessionAbilityDef[]): ProfessionDef => ({
   id, name, description, archetype: '江湖武学', abilities,
@@ -72,22 +76,28 @@ export const WUXIA_CORE_PROFESSION_PACK: ProfessionModuleSchema = {
     ]),
     path('healer', '医者', '以医理、针药与内息救人制毒。', [
       node('healer_foundation', '医道根基', 'passive', '掌握望闻问切与基础药理。'),
-      node('healer_needle', '回春针', 'active', '以针法稳定伤势并恢复气血。', ['healer_foundation'], { cooldownTicks: 1 }),
+      node('healer_needle', '回春针', 'active', '以针法稳定伤势并恢复气血。', ['healer_foundation'], { cooldownTicks: 1 },
+        { target: 'ally', healing: 4 }),
       node('healer_meridian', '经脉专精', 'specialization', '以经脉调理强化治疗与续航。', ['healer_foundation'], { exclusiveGroup: 'healer_path' }),
       node('healer_poison', '药毒专精', 'specialization', '以药性变化制敌并削弱毒患。', ['healer_needle'], { exclusiveGroup: 'healer_path' }),
       node('healer_diagnosis', '辨证', 'passive', '迅速识别伤势、毒性与身体虚实。', ['healer_meridian']),
-      node('healer_antidote', '解毒方', 'active', '调配药方解除一种持续伤害状态。', ['healer_poison'], { cooldownTicks: 2 }),
+      node('healer_antidote', '解毒方', 'active', '调配药方解除一种持续伤害状态。', ['healer_poison'], { cooldownTicks: 2 },
+        { target: 'ally', cleansesDamageOverTime: true }),
       node('healer_calm', '养气', 'passive', '以呼吸与调息恢复行动余力。', ['healer_meridian']),
-      node('healer_needle_rain', '飞针封脉', 'active', '以飞针封住敌人行动与气血。', ['healer_poison'], { cooldownTicks: 2 }),
-      node('healer_rebirth', '悬壶济世', 'ultimate', '以毕生医道挽回濒死之人。', ['healer_diagnosis', 'healer_needle_rain'], { pointCost: 2, requiredProfessionLevel: 4, cooldownTicks: 7, prerequisiteMode: 'any' }),
+      node('healer_needle_rain', '飞针封脉', 'active', '以飞针封住敌人行动与气血。', ['healer_poison'], { cooldownTicks: 2 },
+        { target: 'enemy', damage: 4, appliesStatus: { id: 'sealed-meridian', name: '封脉', durationRounds: 2, modifiers: { damage: -2 } } }),
+      node('healer_rebirth', '悬壶济世', 'ultimate', '以毕生医道挽回濒死之人。', ['healer_diagnosis', 'healer_needle_rain'], { pointCost: 2, requiredProfessionLevel: 4, cooldownTicks: 7, prerequisiteMode: 'any' },
+        { target: 'ally', healing: 10 }),
     ]),
     path('qimen', '奇门', '以阵法、机关与术数改变战场条件。', [
       node('qimen_foundation', '奇门根基', 'passive', '掌握阵图、机关与方位基础。'),
-      node('qimen_lure', '迷踪步', 'active', '借方位变化扰乱敌人判断。', ['qimen_foundation'], { cooldownTicks: 1 }),
+      node('qimen_lure', '迷踪步', 'active', '借方位变化扰乱敌人判断。', ['qimen_foundation'], { cooldownTicks: 1 },
+        { target: 'enemy', appliesStatus: { id: 'misdirected', name: '迷踪', durationRounds: 2, modifiers: { accuracy: -3 } } }),
       node('qimen_array', '阵法专精', 'specialization', '布置阵势，强化同伴与防御。', ['qimen_foundation'], { exclusiveGroup: 'qimen_path' }),
       node('qimen_mechanism', '机关专精', 'specialization', '以机关暗器制造突然的打击。', ['qimen_lure'], { exclusiveGroup: 'qimen_path' }),
       node('qimen_foresight', '推演', 'passive', '从细节推演下一步变化与风险。', ['qimen_array']),
-      node('qimen_wire', '绊马索', 'active', '用机关限制敌人移动与进攻。', ['qimen_mechanism'], { cooldownTicks: 2 }),
+      node('qimen_wire', '绊马索', 'active', '用机关限制敌人移动与进攻。', ['qimen_mechanism'], { cooldownTicks: 2 },
+        { target: 'enemy', appliesStatus: { id: 'snared', name: '绊缚', durationRounds: 2, modifiers: { damage: -2, accuracy: -1 } } }),
       node('qimen_guard', '借势', 'passive', '借地形与阵眼提高自身防守。', ['qimen_array']),
       node('qimen_hidden_needle', '暗器连发', 'active', '从隐蔽角度连续发射暗器。', ['qimen_mechanism'], { cooldownTicks: 2 }),
       node('qimen_heaven', '天门借法', 'ultimate', '以天地方位之势重写一瞬战局。', ['qimen_foresight', 'qimen_hidden_needle'], { pointCost: 2, requiredProfessionLevel: 4, cooldownTicks: 7, prerequisiteMode: 'any' }),

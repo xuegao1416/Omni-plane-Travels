@@ -188,3 +188,20 @@
   .wd-dossier, .wd-chapter, .wd-folio, .wd-faction, .wd-person, .wd-module, .wd-folio__body, .wd-person__trait { animation: none; }
   .wd-folio__chevron { transition: none; }
 }
+
+/* Eras a world can open in (WorldTimelineDef): a gilt rail of era medallions in each era's accent. */
+.wd-eras { position: relative; display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.wd-eras::before { content: ''; position: absolute; left: 21px; top: 22px; bottom: 22px; width: 1px; background: linear-gradient(180deg, rgba(var(--d-gold-bg, 233, 207, 150), .55), rgba(var(--d-gold-bg, 233, 207, 150), .12)); }
+.wd-eras li { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; align-items: start; }
+.wd-eras__medal {
+  position: relative; display: grid; place-items: center; width: 44px; aspect-ratio: 1; border-radius: 50%;
+  color: color-mix(in srgb, var(--tl-accent) 55%, rgb(var(--d-cream, 242, 227, 189))); font: 600 12.5px/1 var(--pl-font-display); letter-spacing: .02em;
+  background: radial-gradient(circle at 50% 36%, rgb(var(--d-raise-bg, 30, 38, 66)), rgb(var(--d-night-bg, 10, 13, 26)) 72%);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tl-accent) 65%, transparent), 0 0 0 4px rgb(var(--d-night-bg, 11, 15, 34)), 0 0 14px color-mix(in srgb, var(--tl-accent) 25%, transparent);
+}
+.wd-eras header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 3px; }
+.wd-eras header b { color: rgb(var(--d-cream, 242, 227, 189)); font: 600 14.5px/1.4 var(--pl-font-serif); letter-spacing: .04em; }
+.wd-eras header small { color: color-mix(in srgb, var(--tl-accent) 60%, rgb(var(--d-gold, 217, 184, 116))); font: 600 11px/1.4 var(--pl-font-display); letter-spacing: .16em; }
+.wd-eras header em { padding: 1px 8px; border-radius: 999px; font-style: normal; color: rgb(var(--d-gold, 233, 207, 150)); background: rgba(var(--d-gold-bg, 233, 207, 150), .14); box-shadow: inset 0 0 0 1px rgba(var(--d-gold-bg, 233, 207, 150), .3); font-size: 10.5px; letter-spacing: .12em; }
+.wd-eras p { margin: 4px 0 0; color: var(--pk-text-2); font-size: 12.5px; line-height: 1.75; }
+.wd-eras__note { margin: 12px 0 0; color: var(--pk-text-3, rgb(var(--d-ink3, 140, 134, 120))); font-size: 11.5px; line-height: 1.6; }

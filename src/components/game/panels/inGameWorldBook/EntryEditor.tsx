@@ -1,7 +1,10 @@
-import { Lock,Trash2,ChevronDown,ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Lock, Trash2 } from 'lucide-react';
 import { parseKeywordInput } from '../../../../utils/formatNormalize';
+import { estimateWorldBookTokens } from '../../../../worldbook/budget';
+import { POSITION_LABELS } from '../../../../worldbook/positions';
 import type { EditEntry } from './types';
-import type { WorldBookEntryType } from '../../../../data/worlds-schema';
+import { NumberField } from './Fields';
+import s from './styles.module.css';
 
 interface EntryEditorProps {
   entry: EditEntry;
@@ -12,166 +15,144 @@ interface EntryEditorProps {
   onDelete: (uid: number) => void;
 }
 
-export function EntryEditor({
-  entry, index, isExpanded, onToggleExpand, onUpdate, onDelete,
-}: EntryEditorProps) {
-  const isGlobal = entry.constant;
-  const isEnabled = !entry.disable;
-  const keys = entry.key ?? [];
+const categories = {
+  setting: '设定', rules: '规则', npcs: '人物', factions: '势力', lore: '地点', items: '物品',
+  culture: '文化', economy: '经济', events: '事件', relationships: '关系', highlights: '特色', module_rule: '模块规则',
+};
+
+export function EntryEditor({ entry, index, isExpanded, onToggleExpand, onUpdate, onDelete }: EntryEditorProps) {
+  const update = (patch: Partial<EditEntry>) => onUpdate(entry.uid, patch);
+  const atDepth = entry.position === 'at_depth';
+  const probabilityEnabled = entry.useProbability ?? entry.probability != null;
+  const numeric = (key: 'sticky' | 'delay' | 'cooldown' | 'scanDepth' | 'groupWeight' | 'depth', label: string, placeholder = '0') =>
+    <NumberField label={label} value={entry[key]} placeholder={placeholder} onChange={value => update({ [key]: value })} />;
+  const check = (key: 'caseSensitive' | 'matchWholeWords' | 'useGroupScoring' | 'ignoreBudget' | 'vectorized' | 'selective' | 'useProbability',
+    label: string, checked = !!entry[key]) => (
+    <label className={s.check}>
+      <input type="checkbox" checked={checked} onChange={e => update({ [key]: e.target.checked })} />{label}
+    </label>
+  );
+  const keywords = (key: 'key' | 'keysecondary' | 'exclude_key', label: string) => (
+    <label className="wbe-field">
+      <span className="wbe-label">{label}</span>
+      {/* 保留正在输入的逗号和空格，避免每敲一个字就把分隔符清掉。 */}
+      <input className="wbe-input" defaultValue={entry[key]?.join(', ')} placeholder="用逗号分隔"
+        onChange={e => update({ [key]: parseKeywordInput(e.target.value) })} />
+    </label>
+  );
 
   return (
-    <div className={`wbe-entry${isGlobal ? ' wbe-entry-global' : ''}${isExpanded ? ' wbe-entry-expanded' : ''}`}>
-      {/* 条目头部 */}
-      <div className="wbe-entry-header" onClick={() => onToggleExpand(entry.uid)}>
-        <div className="wbe-entry-left">
+    <div className={`wbe-entry${entry.constant ? ' wbe-entry-global' : ''}${isExpanded ? ' wbe-entry-expanded' : ''}`}>
+      <div className="wbe-entry-header">
+        <button type="button" className={s.entryToggle} onClick={() => onToggleExpand(entry.uid)} aria-expanded={isExpanded}>
           <span className="wbe-entry-order">{index + 1}</span>
-          {isGlobal ? (
-            <span className="wbe-entry-lock" title="全局条目（只读）"><Lock size={13} /></span>
-          ) : isEnabled ? (
-            <span className="wbe-entry-type-dot" />
-          ) : (
-            <span className="wbe-entry-type-dot" style={{ background: 'var(--text-muted)' }} />
-          )}
+          {entry.constant ? <Lock size={13} className="wbe-entry-lock" /> : <span className="wbe-entry-type-dot" />}
           <span className="wbe-entry-title">{entry.comment || '（无标题）'}</span>
-        </div>
-        <div className="wbe-entry-right">
-          {isGlobal && <span className="wbe-tag-locked">受保护</span>}
-          {!isGlobal && (
-            <button
-              className="wbe-entry-delete"
-              onClick={e2 => { e2.stopPropagation(); onDelete(entry.uid); }}
-              title="删除条目"
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
+          {entry.disable && <span className="wbe-tag-locked">已禁用</span>}
+          <span className={s.cost} title="按原文估算，最终以展开宏后的命中记录为准">
+            {entry.ignoreBudget ? '豁免 ' : ''}≈{estimateWorldBookTokens(entry.content, atDepth)} token
+          </span>
           {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </div>
+        </button>
+        {!entry.constant && <button type="button" className="wbe-entry-delete" title="删除条目"
+          aria-label={`删除条目 ${entry.comment}`} onClick={() => onDelete(entry.uid)}><Trash2 size={15} /></button>}
       </div>
-
-      {/* 展开内容 */}
       {isExpanded && (
         <div className="wbe-entry-body">
-          {/* 标题 */}
-          <label className="wbe-field">
-            <span className="wbe-label">标题</span>
-            <input
-              className="wbe-input"
-              value={entry.comment}
-              onChange={e2 => onUpdate(entry.uid, { comment: e2.target.value })}
-              disabled={isGlobal}
-            />
+          <label className="wbe-field"><span className="wbe-label">标题</span>
+            <input className="wbe-input" value={entry.comment} disabled={entry.constant} onChange={e => update({ comment: e.target.value })} />
           </label>
-
-          {/* 内容 */}
-          <label className="wbe-field">
-            <span className="wbe-label">内容</span>
-            <textarea
-              className="wbe-textarea"
-              rows={6}
-              value={entry.content}
-              onChange={e2 => onUpdate(entry.uid, { content: e2.target.value })}
-              disabled={isGlobal}
-            />
+          <label className="wbe-field"><span className="wbe-label">内容</span>
+            <textarea className="wbe-textarea" rows={5} value={entry.content} disabled={entry.constant} onChange={e => update({ content: e.target.value })} />
           </label>
-
-          {/* 关键词 */}
-          <label className="wbe-field">
-            <span className="wbe-label">触发关键词（逗号分隔）</span>
-            <input
-              className="wbe-input"
-              value={keys.join(', ')}
-              onChange={e2 => onUpdate(entry.uid, {
-                key: parseKeywordInput(e2.target.value),
-              })}
-              disabled={isGlobal}
-              placeholder={isGlobal ? '全局条目始终生效' : '输入触发关键词...'}
-            />
-          </label>
-
-          {/* 选项行 */}
+          {entry.constant && <div className="wbe-global-hint">常驻条目优先分配预算。要编辑正文或删除，请先改为触发式。</div>}
           <div className="wbe-options-row">
-            <label className="wbe-field wbe-field-sm"><span className="wbe-label">分类</span>
-              <select className="wbe-input" value={entry.entryType ?? ''} disabled={isGlobal} onChange={e => onUpdate(entry.uid, { entryType: (e.target.value || undefined) as WorldBookEntryType | undefined })}>
-                <option value="">通用</option><option value="setting">设定</option><option value="rules">规则</option><option value="npcs">人物</option><option value="factions">势力</option><option value="lore">地点</option><option value="items">物品</option><option value="culture">文化</option><option value="economy">经济</option><option value="events">事件</option><option value="relationships">关系</option><option value="highlights">特色</option><option value="module_rule">模块规则</option>
+            <label className="wbe-field"><span className="wbe-label">类型</span>
+              <select className="wbe-input" value={entry.constant ? 'constant' : 'trigger'} onChange={e => update({ constant: e.target.value === 'constant' })}>
+                <option value="trigger">触发式</option><option value="constant">常驻</option>
               </select>
             </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">启用</span>
-              <select
-                className="wbe-input"
-                value={entry.disable ? 'disabled' : 'enabled'}
-                disabled={isGlobal}
-                onChange={e2 => onUpdate(entry.uid, { disable: e2.target.value === 'disabled' })}
-              >
-                <option value="enabled">启用</option>
-                <option value="disabled">禁用</option>
+            <label className="wbe-field"><span className="wbe-label">状态</span>
+              <select className="wbe-input" value={entry.disable ? 'off' : 'on'} onChange={e => update({ disable: e.target.value === 'off' })}>
+                <option value="on">启用</option><option value="off">禁用</option>
               </select>
             </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">类型</span>
-              {/* 「全局」是条目锁定的唯一根因：constant 决定它每轮都注入。
-                  这里必须保持可改，否则玩家只能导出 JSON 手动改再导入。 */}
-              <select
-                className="wbe-input"
-                value={entry.constant ? 'constant' : 'trigger'}
-                onChange={e2 => onUpdate(entry.uid, { constant: e2.target.value === 'constant' })}
-              >
-                <option value="trigger">触发式</option>
-                <option value="constant">全局</option>
+            <label className="wbe-field"><span className="wbe-label">分类</span>
+              <select className="wbe-input" value={entry.entryType ?? ''} disabled={entry.constant}
+                onChange={e => update({ entryType: (e.target.value || undefined) as EditEntry['entryType'] })}>
+                <option value="">通用</option>
+                {Object.entries(categories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                {entry.entryType && !(entry.entryType in categories) && <option value={entry.entryType}>{entry.entryType}</option>}
               </select>
             </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">排序</span>
-              <input
-                className="wbe-input"
-                type="number"
-                value={entry.order}
-                onChange={e2 => onUpdate(entry.uid, { order: Number(e2.target.value) || 0 })}
-                disabled={isGlobal}
-              />
-            </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">位置</span>
-              <select
-                className="wbe-input"
-                value={entry.position ?? 'after_char'}
-                onChange={e2 => onUpdate(entry.uid, { position: e2.target.value as 'before_char' | 'after_char' | 'at_depth' })}
-                disabled={isGlobal}
-              >
-                <option value="after_char">角色定义后</option>
-                <option value="before_char">角色定义前</option>
-                <option value="at_depth">指定深度(聊天历史)</option>
+            <NumberField label="排序（大者优先）" value={entry.order} min={-999999} onChange={order => update({ order: order ?? 0 })} />
+            <label className="wbe-field"><span className="wbe-label">注入位置</span>
+              <select className="wbe-input" value={entry.position ?? 'after_char'} onChange={e => update({ position: e.target.value as EditEntry['position'] })}>
+                {Object.entries(POSITION_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select>
             </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">深度</span>
-              <input
-                className="wbe-input"
-                type="number"
-                value={entry.depth ?? ''}
-                onChange={e2 => onUpdate(entry.uid, { depth: e2.target.value ? Number(e2.target.value) : undefined })}
-                placeholder="不限"
-              />
-            </label>
-            <label className="wbe-field wbe-field-sm">
-              <span className="wbe-label">概率%</span>
-              <input
-                className="wbe-input"
-                type="number"
-                min={0} max={100}
-                value={entry.probability ?? ''}
-                onChange={e2 => onUpdate(entry.uid, { probability: e2.target.value ? Number(e2.target.value) : undefined })}
-                placeholder="100"
-              />
-            </label>
+            {atDepth && <>
+              {numeric('depth', '插入深度', '4')}
+              <label className="wbe-field"><span className="wbe-label">消息身份</span>
+                <select className="wbe-input" value={entry.role ?? 'user'} onChange={e => update({ role: e.target.value as EditEntry['role'] })}>
+                  <option value="system">系统</option><option value="user">用户</option><option value="assistant">助手</option>
+                </select>
+              </label>
+            </>}
+            {check('ignoreBudget', '豁免预算')}
           </div>
-
-          {isGlobal && (
-            <div className="wbe-global-hint">
-              <Lock size={12} /> 全局条目每轮都会注入，内容暂不可直接改。把上方「类型」改为「触发式」即可自由编辑或移除。
+          {!entry.constant && keywords('key', '触发关键词')}
+          <div className="wbe-options-row">
+            {check('useProbability', '启用概率', probabilityEnabled)}
+            <NumberField label="概率（%）" value={entry.probability} placeholder="100" max={100} decimal
+              onChange={probability => update({ probability, useProbability: probability != null })} />
+            {numeric('scanDepth', '扫描消息数', '跟随全局')}
+            {!entry.constant && check('vectorized', '允许向量命中')}
+          </div>
+          <details className={s.advanced}>
+            <summary>匹配条件与分组</summary>
+            {!entry.constant && <>
+              {keywords('keysecondary', '次级关键词')}
+              <div className={s.twoColumns}>
+                {check('selective', '启用次级条件', entry.selective !== false)}
+                <label className="wbe-field"><span className="wbe-label">次级条件</span>
+                  <select className="wbe-input" value={entry.selectiveLogic ?? 0} onChange={e => update({ selectiveLogic: Number(e.target.value) })}>
+                    <option value={0}>命中任一个</option><option value={3}>全部命中</option>
+                    <option value={2}>均未命中</option><option value={1}>至少一个未命中</option>
+                  </select>
+                </label>
+              </div>
+            </>}
+            {keywords('exclude_key', '排除词（命中任一即跳过）')}
+            <div className={s.twoColumns}>{check('caseSensitive', '区分大小写')}{check('matchWholeWords', '全词匹配')}</div>
+            <div className={s.twoColumns}>
+              <label className="wbe-field"><span className="wbe-label">互斥组名</span>
+                <input className="wbe-input" value={entry.group ?? ''} placeholder="同组只取一条" onChange={e => update({ group: e.target.value })} />
+              </label>
+              {numeric('groupWeight', '抽取权重', '100')}
             </div>
-          )}
+            {check('useGroupScoring', '同组按权重抽取')}
+          </details>
+          <details className={s.advanced}>
+            <summary>递归与生效轮次</summary>
+            <div className={s.twoColumns}>
+              <label className="wbe-field"><span className="wbe-label">递归触发</span>
+                <select className="wbe-input" value={entry.excludeRecursion ? 'exclude' : entry.delayUntilRecursion ? 'only' : 'normal'}
+                  onChange={e => update({ excludeRecursion: e.target.value === 'exclude', delayUntilRecursion: e.target.value === 'only' })}>
+                  <option value="normal">允许递归触发</option><option value="exclude">不被递归触发</option><option value="only">仅递归触发</option>
+                </select>
+              </label>
+              <label className={s.check}><input type="checkbox" checked={!!entry.preventRecursion}
+                onChange={e => update({ preventRecursion: e.target.checked })} />不触发其他条目</label>
+              {!!entry.delayUntilRecursion && !entry.excludeRecursion &&
+                <NumberField label="递归层级" min={1} value={Number(entry.delayUntilRecursion)}
+                  onChange={value => update({ delayUntilRecursion: value ?? true })} />}
+            </div>
+            <div className="wbe-options-row">
+              {numeric('delay', '开局延迟（轮）')}{numeric('sticky', '粘滞（含本轮）')}{numeric('cooldown', '冷却（轮）')}
+            </div>
+            <p className={s.hint}>粘滞期间不用再次命中，持续结束后开始冷却。只有成功生成正文才计时。</p>
+          </details>
         </div>
       )}
     </div>

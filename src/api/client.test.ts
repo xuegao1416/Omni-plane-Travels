@@ -9,6 +9,28 @@ const config = (provider: ApiConfig['provider']): ApiConfig => ({
   model: provider === 'deepseek' ? 'deepseek-reasoner' : 'test-model',
 });
 
+test('工具通道搬移对话时，指定深度的 system 留在原对话位置', async () => {
+  const request = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async () =>
+    Response.json({ choices: [{ message: { content: '好' } }] }), { preconnect: globalThis.fetch.preconnect }));
+  try {
+    const messages: Message[] = [
+      { role: 'system', content: '主提示' }, { role: 'assistant', content: '上轮' },
+      { role: 'system', content: '世界书深度一' }, { role: 'user', content: '本轮' },
+    ];
+    for (const controlPrompt of [true, false]) {
+      await requestCompletion(config('openai'), messages, { syntheticTool: {
+        name: 'write', paramName: 'text', fieldDescription: '正文', description: '生成', controlPrompt,
+        relocateContext: true, pipelineMessages: [{ role: 'user', content: '执行' }],
+      } });
+      const body = JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body));
+      const text = body.tools[0].function.description;
+      expect(text).toContain('[assistant]\n上轮\n\n[system]\n世界书深度一\n\n[user]\n本轮');
+      expect(text.includes('主提示')).toBe(controlPrompt);
+      expect(text.split('世界书深度一')).toHaveLength(2);
+    }
+  } finally { request.mockRestore(); }
+});
+
 describe('request timeout policy', () => {
   test('allows DeepSeek reasoning responses to finish', () => {
     expect(getRequestTimeoutMs(config('deepseek'))).toBe(300_000);

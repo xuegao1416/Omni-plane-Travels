@@ -3,7 +3,7 @@
  * 不使用原生弹窗；需要确认的操作都在原位展开确认条。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, BookOpen, CalendarDays, CheckCircle2, Compass, Globe, Info, Loader, Palette, Puzzle, Star, Workflow, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, BookOpen, CalendarDays, CheckCircle2, Globe, Info, Loader, Puzzle, Star, Workflow, type LucideIcon } from 'lucide-react';
 import type { PublicWorkshopType } from '../../workshopCatalog';
 import { describeWorkshopError } from '../../workshop/api';
 
@@ -13,8 +13,6 @@ export const TYPE_META: Record<PublicWorkshopType, { label: string; icon: Lucide
   gameplay_module: { label: '玩法模块', icon: Puzzle, hint: '为世界增加规则与数值玩法' },
   event_pack: { label: '事件包', icon: CalendarDays, hint: '事件卡与规则' },
   workflow_pack: { label: '工作流包', icon: Workflow, hint: '节点工作流驱动的事件' },
-  adventure_pack: { label: '冒险包', icon: Compass, hint: '由场景串成的剧情冒险，安装后作为事件卡出现' },
-  visual_theme: { label: '视觉主题', icon: Palette, hint: '替换界面色板，夜色与晨光主题都适用' },
 };
 
 export function typeMeta(type: string) {

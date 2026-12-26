@@ -6,7 +6,7 @@
  * 画质分 0–3 档（沿用晨雾场景的 GPU 档位判断，本机可用 ?dwq= 固定），隐藏页面停帧，减动效只画静帧。
  */
 import {
-  ACESFilmicToneMapping, AdditiveBlending, AmbientLight, BufferAttribute, BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry,
+  ACESFilmicToneMapping, AdditiveBlending, AmbientLight, BufferAttribute, BufferGeometry, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry,
   DirectionalLight, DoubleSide, Float32BufferAttribute, Fog, Group, HalfFloatType, HemisphereLight, IcosahedronGeometry, InstancedMesh,
   MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Points,
   PointsMaterial, Raycaster, RingGeometry, Scene, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TubeGeometry, Vector2,
@@ -22,7 +22,7 @@ import type { MapLocation, MapRoute, MapTheme } from '../../../domains/map/types
 import type { MapViewModel } from '../../../domains/map/viewModel';
 import { detectTier, type QualityTier } from '../../dawn/scene/quality';
 import { SCENE_PALETTES, type ScenePalette } from './palette';
-import { backgroundTexture, createBeamMaterial, createHoloMaterial, createRouteMaterial, createWaterMaterial, glowTexture, heightTexture } from './shaders';
+import { backgroundTexture, createBeamMaterial, createHazardZoneMaterial, createHoloMaterial, createRouteMaterial, createStarChartMaterial, createStarfieldMaterial, createWaterMaterial, glowTexture, heightTexture } from './shaders';
 import { buildStructure, landmarkStyle, seeded, treeGeometry } from './structures';
 import { buildFeatureMeshes, featureMask, resample } from './features';
 import { hasFeatures, routeLine, smoothLine } from '../../../domains/map/features';
@@ -659,7 +659,7 @@ export class MapScene {
     const capped = chosen.filter(spot => spot.cap);
     if (!capped.length) return;
     const caps = new InstancedMesh(box.clone(), new MeshBasicMaterial({ color: '#ffffff' }), capped.length);
-    const neon = scifi ? ['#3ee8ff', '#ff5cdc', '#8aff6b', '#ffb84f'] : ['#ffe7a8', '#ffd27a'];
+    const neon = scifi ? ['#7fd4dc', '#e4b660', '#a99bff', '#ffb84f'] : ['#ffe7a8', '#ffd27a'];
     capped.forEach((spot, index) => {
       dummy.position.set(spot.x, spot.ground + spot.h - 0.01, spot.z);
       dummy.rotation.set(0, spot.rot, 0);
@@ -724,41 +724,51 @@ export class MapScene {
     const palette = this.palette;
     const width = view.config.width * UNIT;
     const depth = view.config.height * UNIT;
-    // 全息网格底板
-    const grid = new Mesh(new PlaneGeometry(width * 1.1, depth * 1.1), createHoloMaterial({ color: palette.foam, heightScale: 1, contours: false, gridSize: 5 }));
-    grid.rotation.x = -Math.PI / 2;
-    grid.position.y = -0.01;
-    this.animated.push({ material: grid.material as ShaderMaterial });
+    // 星图底盘：圆形极坐标网 + 镀金刻度外圈，下面垫一层压暗的圆盘。
+    const radius = Math.max(width, depth) * 0.56;
+    const chart = new Mesh(new CircleGeometry(radius * 1.04, 160), createStarChartMaterial({ grid: palette.foam, gilt: palette.trim, radius }));
+    chart.rotation.x = -Math.PI / 2;
+    chart.position.y = -0.01;
+    this.animated.push({ material: chart.material as ShaderMaterial });
     const current = view.current?.location;
-    if (current) { const world = this.toWorld(current.x, current.y); (grid.material as ShaderMaterial).uniforms.origin!.value = [world.x, world.z]; }
-    const disc = new Mesh(new PlaneGeometry(width * 1.1, depth * 1.1), new MeshBasicMaterial({ color: '#04101e', transparent: true, opacity: 0.55, depthWrite: false }));
+    if (current) { const world = this.toWorld(current.x, current.y); (chart.material as ShaderMaterial).uniforms.origin!.value = [world.x, world.z]; }
+    const disc = new Mesh(new CircleGeometry(radius * 1.035, 160), new MeshBasicMaterial({ color: palette.plinth, transparent: true, opacity: 0.6, depthWrite: false }));
     disc.rotation.x = -Math.PI / 2;
     disc.position.y = -0.05;
-    this.content.add(disc, grid);
-    const rim = new Mesh(new RingGeometry(width * 0.62, width * 0.625, 128), new MeshBasicMaterial({ color: palette.foam, transparent: true, opacity: 0.35, side: DoubleSide }));
-    rim.rotation.x = -Math.PI / 2;
-    this.content.add(rim);
-    // 星空
+    this.content.add(disc, chart);
+    // 星空：多数是细小的暗星，少数亮星更大、更白或更暖。
     const rand = seeded(`stars-${view.config.seed}`);
-    const starCount = [900, 1600, 2400, 3000][this.settings.tier]!;
+    const starCount = [1400, 2400, 3400, 4200][this.settings.tier]!;
     const stars = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
+    const sizes = new Float32Array(starCount);
+    const phases = new Float32Array(starCount);
+    const tones = [new Color(1, 0.72, 0.5), new Color(1, 0.93, 0.84), new Color(0.74, 0.83, 1)];
     for (let index = 0; index < starCount; index++) {
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(rand() * 1.6 - 0.6);
-      const radius = 420 + rand() * 200;
-      stars[index * 3] = Math.sin(phi) * Math.cos(theta) * radius;
-      stars[index * 3 + 1] = Math.cos(phi) * radius * 0.7 + 40;
-      stars[index * 3 + 2] = Math.sin(phi) * Math.sin(theta) * radius;
-      const tone = 0.6 + rand() * 0.4;
-      starColors[index * 3] = tone * (0.85 + rand() * 0.15);
-      starColors[index * 3 + 1] = tone * 0.92;
-      starColors[index * 3 + 2] = tone;
+      const r = 420 + rand() * 200;
+      stars[index * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      stars[index * 3 + 1] = Math.cos(phi) * r * 0.7 + 40;
+      stars[index * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+      const bright = Math.pow(rand(), 3.2);
+      const warmth = rand();
+      const tint = tones[warmth < 0.2 ? 0 : warmth > 0.62 ? 2 : 1]!;
+      const energy = 0.35 + bright * 0.9;
+      starColors[index * 3] = tint.r * energy;
+      starColors[index * 3 + 1] = tint.g * energy;
+      starColors[index * 3 + 2] = tint.b * energy;
+      sizes[index] = 1.4 + bright * 4.2;
+      phases[index] = rand();
     }
     const starGeometry = new BufferGeometry();
     starGeometry.setAttribute('position', new BufferAttribute(stars, 3));
     starGeometry.setAttribute('color', new BufferAttribute(starColors, 3));
-    this.scene.add(new Points(starGeometry, new PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.85, fog: false })));
+    starGeometry.setAttribute('size', new BufferAttribute(sizes, 1));
+    starGeometry.setAttribute('phase', new BufferAttribute(phases, 1));
+    const starMaterial = createStarfieldMaterial(this.renderer.getPixelRatio());
+    this.animated.push({ material: starMaterial });
+    this.scene.add(new Points(starGeometry, starMaterial));
     // 星云与小行星带
     const glow = glowTexture();
     for (const { region, accent } of view.regions) {
@@ -785,10 +795,13 @@ export class MapScene {
         this.content.add(belt);
       }
       if (region.terrain === 'void') {
-        const ring = new Mesh(new RingGeometry(spread * 0.78, spread * 0.8, 96), new MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.35, side: DoubleSide, depthWrite: false }));
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(world.x, 0.05, world.z);
-        this.content.add(ring);
+        // 虚域：压暗底盘，边缘一圈流动的虚线警戒圈与斜纹警示带。
+        const zoneRadius = spread * 0.8;
+        const zone = new Mesh(new CircleGeometry(zoneRadius * 1.03, 128), createHazardZoneMaterial({ color: accent, radius: zoneRadius }));
+        zone.rotation.x = -Math.PI / 2;
+        zone.position.set(world.x, 0.05, world.z);
+        this.animated.push({ material: zone.material as ShaderMaterial });
+        this.content.add(zone);
         continue;
       }
       const count = Math.round(Math.min(1800, spread * spread * (this.settings.tier >= 2 ? 7 : 4)));
@@ -869,7 +882,7 @@ export class MapScene {
       const length = curve.getLength();
       const danger = (route.danger ?? 0) >= 3;
       const style = scifi
-        ? { color: danger ? palette.danger : route.kind === 'air' ? palette.routeAlt : route.kind === 'secret' ? '#ff5cdc' : palette.route, radius: 0.075, dash: route.kind === 'air' ? 0.4 : 1.2, gap: route.kind === 'air' ? 0.5 : 0.7, flow: 2.2, glow: true }
+        ? { color: danger ? palette.danger : route.kind === 'air' ? palette.routeAlt : route.kind === 'secret' ? '#e4b660' : palette.route, radius: 0.075, dash: route.kind === 'air' ? 0.4 : 1.2, gap: route.kind === 'air' ? 0.5 : 0.7, flow: 2.2, glow: true }
         : this.theme === 'modern'
           ? {
             color: route.kind === 'highway' ? palette.routeAlt : route.kind === 'rail' ? '#6d7884' : route.kind === 'sea' ? '#2f83d9' : route.kind === 'air' ? '#8e5bd6' : route.kind === 'trail' ? '#9c8a74' : danger ? '#e0a49c' : palette.route,
@@ -892,7 +905,7 @@ export class MapScene {
     const view = this.view!;
     const space = view.config.landform === 'space';
     const solidMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: this.theme === 'modern' ? 0.55 : 0.85, metalness: this.theme === 'scifi' ? 0.35 : 0.02, ...(space ? { emissive: new Color('#1a3050'), emissiveIntensity: 0.9 } : {}) });
-    const glowMaterial = new MeshStandardMaterial({ vertexColors: true, emissive: new Color('#ffffff'), emissiveIntensity: this.theme === 'scifi' ? 2.4 : 1.3, roughness: 0.4, toneMapped: true });
+    const glowMaterial = new MeshStandardMaterial({ vertexColors: true, emissive: new Color('#ffffff'), emissiveIntensity: this.theme === 'scifi' ? 1.9 : 1.3, roughness: 0.4, toneMapped: true });
     // 发光体用顶点色作自发光颜色：复制一份顶点色给 emissiveMap 不方便，这里让 emissive 乘以顶点色。
     glowMaterial.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor.rgb;');
@@ -911,7 +924,7 @@ export class MapScene {
       }
       if (glow) group.add(new Mesh(glow, glowMaterial));
       if (space && ['capital', 'city', 'town', 'village', 'home', 'academy'].includes(location.kind)) {
-        const halo = new Sprite(new SpriteMaterial({ map: glowTexture(), color: location.kind === 'capital' ? '#ff9ae6' : '#7fd8ff', transparent: true, opacity: 0.32, depthWrite: false, blending: AdditiveBlending }));
+        const halo = new Sprite(new SpriteMaterial({ map: glowTexture(), color: location.kind === 'capital' ? '#ff9ae6' : '#a3d4de', transparent: true, opacity: 0.32, depthWrite: false, blending: AdditiveBlending }));
         halo.position.y = anchor.y;
         halo.scale.setScalar(location.kind === 'capital' ? 9 : 6);
         group.add(halo);
@@ -944,7 +957,7 @@ export class MapScene {
       this.labels.appendChild(element);
       const anchor = this.anchor(item.location);
       const kind = item.location.kind;
-      const priority = kind === 'capital' ? 5 : kind === 'city' ? 4 : ['town', 'port'].includes(kind) ? 3 : 2;
+      const priority = kind === 'capital' ? 5 : kind === 'city' ? 4 : ['town', 'port', 'fortress'].includes(kind) ? 3 : 2;
       const lift = view.config.landform === 'space'
         ? (kind === 'capital' ? 3.4 : ['city', 'town'].includes(kind) ? 2.8 : 2.2)
         : this.theme === 'modern'
@@ -956,7 +969,7 @@ export class MapScene {
     }
     for (const { region } of view.regions) {
       const element = document.createElement('div');
-      element.className = `map3d-region-label${region.terrain === 'sea' || region.terrain === 'lake' ? ' is-water' : ''}`;
+      element.className = `map3d-region-label${region.terrain === 'sea' || region.terrain === 'lake' ? ' is-water' : region.terrain === 'void' ? ' is-hazard' : ''}`;
       element.textContent = region.name;
       this.labels.appendChild(element);
       const world = this.toWorld(region.x, region.y);
@@ -1118,24 +1131,66 @@ export class MapScene {
     const half = { x: this.width / 2, y: this.height / 2 };
     const projected = new Vector3();
     const cameraDistance = this.camera.position.distanceTo(this.controls.target);
+    const isSpace = this.view?.config.landform === 'space';
+    const nodeBoxes: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }) => (
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    );
     const place = (entry: LabelEntry, region: boolean) => {
       if (entry.element.hidden) return;
       projected.copy(entry.position).project(this.camera);
       const behind = projected.z > 1;
       const x = projected.x * half.x + half.x;
-      const y = -projected.y * half.y + half.y;
+      let y = -projected.y * half.y + half.y;
       const distance = this.camera.position.distanceTo(entry.position);
+      const fadeLimit = isSpace
+        ? (entry.priority >= 4 ? 320 : entry.priority >= 3 ? 250 : 195)
+        : (entry.priority >= 4 ? 260 : entry.priority >= 3 ? 170 : 120);
       const fade = region
         ? MathUtils.clamp((cameraDistance - 28) / 30, 0, 1)
-        : MathUtils.clamp(1.35 - distance / (entry.priority >= 4 ? 260 : entry.priority >= 3 ? 170 : 120), 0, 1);
+        : MathUtils.clamp(1.35 - distance / fadeLimit, 0, 1);
       const important = entry.element.classList.contains('is-current') || entry.id === this.selected || entry.id === this.hovered;
-      const opacity = behind ? 0 : important ? 1 : fade;
+      let opacity = behind ? 0 : important ? 1 : fade;
+      if (!region && opacity > 0.15) {
+        const w = Math.max(56, entry.element.offsetWidth || (entry.element.textContent?.length ?? 4) * 20 + 24);
+        const h = Math.max(22, entry.element.offsetHeight || 26);
+        let box = { left: x - w / 2 - 4, right: x + w / 2 + 4, top: y - h - 2, bottom: y + 2 };
+        // Labels are placed most important first. One that lands on an earlier label steps
+        // up a row; if that row is taken too it hides until zoom, hover or selection frees it.
+        if (nodeBoxes.some(b => overlaps(box, b))) {
+          const lifted = { ...box, top: box.top - h - 6, bottom: box.bottom - h - 6 };
+          if (!nodeBoxes.some(b => overlaps(lifted, b))) {
+            y -= h + 6;
+            box = lifted;
+          } else if (!important) {
+            opacity = 0;
+          }
+        }
+        if (opacity > 0) nodeBoxes.push(box);
+      } else if (region && opacity > 0.05) {
+        const w = Math.max(72, entry.element.offsetWidth || (entry.element.textContent?.length ?? 4) * 22 + 24);
+        const h = Math.max(20, entry.element.offsetHeight || 24);
+        const box = { left: x - w / 2, right: x + w / 2, top: y - h, bottom: y };
+        if (nodeBoxes.some(b => overlaps(box, b))) {
+          const shifted = { left: box.left, right: box.right, top: box.top - 34, bottom: box.bottom - 34 };
+          if (!nodeBoxes.some(b => overlaps(shifted, b))) {
+            y -= 34;
+          } else {
+            y -= 34;
+            opacity *= 0.25;
+          }
+        }
+      }
       entry.element.style.opacity = opacity.toFixed(2);
       entry.element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       entry.element.classList.toggle('is-hover', entry.id === this.hovered);
       entry.element.classList.toggle('is-selected', entry.id === this.selected);
     };
-    for (const entry of this.labelEntries) place(entry, false);
+    const rank = (entry: LabelEntry) => entry.priority
+      + (entry.element.classList.contains('is-current') ? 20 : 0)
+      + (entry.id === this.selected ? 30 : 0)
+      + (entry.id === this.hovered ? 40 : 0);
+    for (const entry of [...this.labelEntries].sort((a, b) => rank(b) - rank(a))) place(entry, false);
     for (const entry of this.regionLabels) place(entry, true);
   }
 

@@ -13,13 +13,14 @@ WebGLRenderTarget,
 type Texture,
 } from 'three';
 import { bakeNoiseVolume } from './shaders';
-import { buildWorld,FIRE_BASE,FIRE_HEIGHT,FIRE_RADIUS,SUN_DIR,type World,type WorldState } from './world';
+import type { World,WorldState } from './world';
+import { DAWN_PRESET,type ScenePreset } from './preset';
 import { Pipeline } from './pipeline';
 import {
   detectTier,FrameBudget,frameBudgetMs,isTierForced,recallPerformance,rememberPerformance,settingsFor,type QualitySettings,type QualityTier,
 } from './quality';
 import { hudRequested,SceneHud } from './hud';
-import { applyPose,CameraRig,estimateHallLayout,hallPose,homePose,LENS_HEIGHT,medallionsFor,type Pose } from './rig';
+import { applyPose,CameraRig,estimateHallLayout,finiteLayout,LENS_HEIGHT,medallionsFor,type Pose } from './rig';
 import type { HallFocus,HallLayout,ScenePulse } from './sceneBus';
 
 export type ScenePhase = 'home' | 'warp' | 'hall';
@@ -48,8 +49,9 @@ interface MedallionState {
 }
 
 /**
- * Owns the WebGL renderer, the world and the frame loop. Created once per
- * entry visit; the React wrapper keeps it alive across short remounts.
+ * Owns the WebGL renderer, the world and the frame loop of an entry scene (see
+ * preset.ts; both themes run on it). Created once per entry visit; the React
+ * wrapper keeps it alive across short remounts.
  */
 export class DawnEngine {
   readonly canvas: HTMLCanvasElement;
@@ -83,6 +85,7 @@ export class DawnEngine {
   private raf = 0;
   private disposed = false;
   private suspended = false;
+  private paused = false;
   private ready = false;
   private readyListeners: Array<() => void> = [];
   private lostListeners: Array<() => void> = [];
@@ -91,34 +94,34 @@ export class DawnEngine {
   private accentMix = 0;
   private configured = '';
   /** QA multipliers (still mode). */
-  debug: { density: number; exposure: number; bloom: number; ambient: number; hueKeep: number; view: number; pose: { position: number[]; target: number[]; fov: number } | null } = { density: 1, exposure: 1, bloom: 1, ambient: 1, hueKeep: 0.6, view: 0, pose: null };
+  debug: { density: number; exposure: number; bloom: number; ambient: number; hueKeep: number | null; view: number; pose: { position: number[]; target: number[]; fov: number } | null } = { density: 1, exposure: 1, bloom: 1, ambient: 1, hueKeep: null, view: 0, pose: null };
   private readonly observer: ResizeObserver;
   private readonly mutation: MutationObserver;
   private host: HTMLElement;
 
-  static create(host: HTMLElement, phase: ScenePhase): DawnEngine | null {
+  static create(host: HTMLElement, phase: ScenePhase, preset: ScenePreset = DAWN_PRESET): DawnEngine | null {
     try {
       const probe = document.createElement('canvas');
       if (!probe.getContext('webgl2')) return null;
-      return new DawnEngine(host, phase);
+      return new DawnEngine(host, phase, preset);
     } catch (error) {
-      console.warn('[dawn scene] WebGL unavailable, using the CSS backdrop', error);
+      console.warn(`[${preset.name} scene] WebGL unavailable, using the CSS backdrop`, error);
       return null;
     }
   }
 
-  private constructor(host: HTMLElement, phase: ScenePhase) {
+  private constructor(host: HTMLElement, phase: ScenePhase, private readonly preset: ScenePreset) {
     this.host = host;
     this.phase = phase;
     this.canvas = document.createElement('canvas');
-    this.canvas.className = 'dw-scene__canvas';
+    this.canvas.className = preset.canvasClass;
     this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     this.renderer.autoClear = false;
     const gl = this.renderer.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     this.gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
     const detected = detectTier(this.gpu);
-    const learned = isTierForced() ? null : recallPerformance(this.gpu);
+    const learned = isTierForced() ? null : recallPerformance(this.gpu, preset.perfKey);
     this.settings = settingsFor(learned ? (Math.min(detected, learned.tier) as QualityTier) : detected);
     this.still = learned?.still ?? false;
     this.budget = new FrameBudget(frameBudgetMs(this.settings));
@@ -139,10 +142,10 @@ export class DawnEngine {
     }
 
     this.noise = bakeNoiseVolume(this.renderer);
-    this.world = buildWorld(this.renderer, this.settings, this.noise.texture);
-    this.pipeline = new Pipeline(this.renderer, this.settings, this.mirrorCamera);
+    this.world = preset.buildWorld(this.renderer, this.settings, this.noise.texture);
+    this.pipeline = new Pipeline(this.renderer, this.settings, this.mirrorCamera, preset.pipeline);
     this.measure();
-    this.rig = new CameraRig(phase === 'home' ? homePose(this.width, this.height) : this.hallTargetPose());
+    this.rig = new CameraRig(phase === 'home' ? preset.homePose(this.width, this.height) : this.hallTargetPose());
     if (phase !== 'home') this.hallBlend = 1;
     this.refreshHallPose(true);
 
@@ -192,6 +195,18 @@ export class DawnEngine {
     this.hud?.setVisible(false);
   }
 
+  /** Pauses rendering while a full-screen overlay covers the scene. */
+  setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    } else {
+      this.kick();
+    }
+  }
+
   onReady(listener: () => void) {
     if (this.ready) listener();
     else this.readyListeners.push(listener);
@@ -199,9 +214,9 @@ export class DawnEngine {
 
   /** QA: moves the sun (still mode only) and rebuilds the shadow map and environment. */
   debugSun(x: number, y: number, z: number) {
-    SUN_DIR.set(x, y, z).normalize();
-    this.world.sun.position.copy(SUN_DIR).multiplyScalar(70).add(new Vector3(0, 6, 0));
-    this.world.shared.uSunDir.value.copy(SUN_DIR);
+    const sunDir = this.preset.sunDir.set(x, y, z).normalize();
+    this.world.sun.position.copy(sunDir).multiplyScalar(70).add(new Vector3(0, 6, 0));
+    this.world.shared.uSunDir.value.copy(sunDir);
     this.relight();
     this.pipeline.resetHistory();
   }
@@ -224,6 +239,8 @@ export class DawnEngine {
 
   private async prepare() {
     const r = this.renderer;
+    await this.world.prepare?.();
+    if (this.disposed) return;
     this.relight();
     try {
       for (const scene of Object.values(this.world.scenes)) await r.compileAsync(scene, this.camera);
@@ -281,12 +298,12 @@ export class DawnEngine {
   }
 
   private hallTargetPose(): Pose {
-    return hallPose(this.layout ?? estimateHallLayout(this.width, this.height), this.width, this.height);
+    return this.preset.hallPose(this.layout ?? estimateHallLayout(this.width, this.height), this.width, this.height);
   }
 
   private refreshHallPose(snap = false) {
     const layout = this.layout ?? estimateHallLayout(this.width, this.height);
-    const pose = hallPose(layout, this.width, this.height);
+    const pose = this.preset.hallPose(layout, this.width, this.height);
     const meds = medallionsFor(layout, pose, this.width, this.height);
     const next: MedallionState[] = meds.map((m, i) => {
       const prev = this.medallions[i];
@@ -318,13 +335,15 @@ export class DawnEngine {
         this.rig.jump(this.hallTargetPose());
       }
     } else if (phase === 'home') {
-      if (animate) this.rig.fly(homePose(this.width, this.height), 1.35, 'return');
-      else this.rig.jump(homePose(this.width, this.height));
+      if (animate) this.rig.fly(this.preset.homePose(this.width, this.height), 1.35, 'return');
+      else this.rig.jump(this.preset.homePose(this.width, this.height));
     }
     this.kick();
   }
 
   setLayout(layout: HallLayout | null) {
+    // Never let a broken measurement reach the camera: keep the last framing.
+    if (layout && !finiteLayout(layout)) return;
     this.layout = layout;
     this.refreshHallPose(false);
     this.kick();
@@ -341,6 +360,7 @@ export class DawnEngine {
   }
 
   private onPointer = (event: PointerEvent) => {
+    if (this.suspended || this.paused) return;
     this.rig.setPointer(event.clientX / window.innerWidth - 0.5, event.clientY / window.innerHeight - 0.5);
   };
 
@@ -361,7 +381,7 @@ export class DawnEngine {
 
   /** (Re)starts the loop, or draws one still frame when motion is off. */
   kick = () => {
-    if (this.disposed || !this.ready || this.suspended) return;
+    if (this.disposed || !this.ready || this.suspended || this.paused) return;
     if (document.hidden) { cancelAnimationFrame(this.raf); this.raf = 0; return; }
     if (this.moving() || this.rig.flying) {
       if (!this.raf) { this.last = performance.now(); this.raf = requestAnimationFrame(this.loop); }
@@ -374,7 +394,7 @@ export class DawnEngine {
 
   private loop = (now: number) => {
     this.raf = 0;
-    if (this.disposed || this.suspended || document.hidden) return;
+    if (this.disposed || this.suspended || this.paused || document.hidden) return;
     // Behind the settings sheet (inert backdrop) the hall only needs to look alive.
     const background = this.host.closest('[inert]') !== null;
     const minDelta = 1000 / (background ? 20 : this.settings.fps) - 2;
@@ -402,7 +422,7 @@ export class DawnEngine {
     } else {
       this.still = true;
     }
-    rememberPerformance(this.gpu, { tier: this.settings.tier, still: this.still });
+    rememberPerformance(this.gpu, { tier: this.settings.tier, still: this.still }, this.preset.perfKey);
   }
 
   private state(dt: number): WorldState {
@@ -475,33 +495,34 @@ export class DawnEngine {
     this.world.update(this.state(dt));
     const w = this.world;
     w.floor.uReflectMix.value = 0;
-    const fireTop = FIRE_BASE.clone().add(new Vector3(0, FIRE_HEIGHT * 0.55, 0));
-    const p = fireTop.clone().project(this.camera);
-    const edge = FIRE_BASE.clone().add(new Vector3(FIRE_RADIUS, FIRE_HEIGHT * 0.55, 0)).project(this.camera);
+    const fire = this.preset.fire;
+    const flameMid = fire.base.clone().add(new Vector3(0, fire.height * 0.55, 0));
+    const p = flameMid.clone().project(this.camera);
+    const edge = flameMid.clone().add(new Vector3(fire.radius, 0, 0)).project(this.camera);
     const hazeW = Math.max(0.02, Math.abs(edge.x - p.x) * 0.5);
     const haze = p.z < 1 ? { x: p.x * 0.5 + 0.5, y: p.y * 0.5 + 0.5, w: hazeW * 1.2, h: hazeW * 2.6 * (this.width / this.height) } : null;
-    const dense = MathUtils.lerp(0.03, 0.026, this.hallBlend);
+    const look = this.preset.look(this.hallBlend, this.width / Math.max(1, this.height));
     this.pipeline.render(w.scenes, this.camera, {
       time: this.time,
-      exposure: MathUtils.lerp(1.2, 1.25, this.hallBlend) * this.debug.exposure,
-      bloom: 0.42 * this.debug.bloom,
-      density: dense * this.debug.density,
-      ambient: new Vector3(0.55, 0.7, 0.84).multiplyScalar(0.5 * this.debug.ambient),
-      sunDir: SUN_DIR,
-      sunColor: new Vector3(1, 0.88, 0.7).multiplyScalar(6.5),
+      exposure: look.exposure * this.debug.exposure,
+      bloom: look.bloom * this.debug.bloom,
+      density: look.density * this.debug.density,
+      ambient: look.ambient.multiplyScalar(this.debug.ambient),
+      sunDir: this.preset.sunDir,
+      sunColor: look.sunColor,
       firePos: w.firePos,
-      fireColor: new Vector3(1, 0.52, 0.2).multiplyScalar(2.4),
+      fireColor: look.fireColor,
       fireLight: w.shared.uFireLight.value,
       shadowMap: w.shared.tShadow.value,
       shadowMatrix: w.shared.uShadowMatrix.value,
       noise: this.noise.texture,
       haze,
       flash: this.flash,
-      mist: new Vector3(0.9, 0.95, 0.94),
+      mist: look.mist,
       sunUv: null,
       sunOn: 0,
       historyMix: this.rig.flying ? 0.55 : 0.16,
-      hueKeep: this.debug.hueKeep,
+      hueKeep: this.debug.hueKeep ?? look.hueKeep,
       view: this.debug.view,
     }, {
       beforeMirror: () => w.setMirror(true),

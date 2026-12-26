@@ -2,9 +2,19 @@ import type { ApiConfig } from '../api/types';
 import { novelPresetFingerprint, type NovelAnalysisPreset } from './analysisPresets';
 import { hashNovelText } from './segmentation';
 import { buildNovelSemanticUnits, packNovelRequestBatches, type NovelSemanticUnit, type NovelRequestBatch } from './preparationModel';
-import type { NovelAnalysisGoal, NovelDataset, NovelSegment } from './types';
+import type { NovelAnalysisGoal, NovelChapter, NovelDataset, NovelSegment } from './types';
 
 export const NOVEL_ANALYSIS_VERSION = 4;
+
+const chapterMapCache = new WeakMap<NovelChapter[], Map<string, NovelChapter>>();
+
+function chapterMapFor(chapters: NovelChapter[]): Map<string, NovelChapter> {
+  const cached = chapterMapCache.get(chapters);
+  if (cached) return cached;
+  const map = new Map(chapters.map(chapter => [chapter.id, chapter]));
+  chapterMapCache.set(chapters, map);
+  return map;
+}
 
 export interface NovelTaskPlan {
   goal: NovelAnalysisGoal;
@@ -18,13 +28,23 @@ export interface NovelTaskPlan {
 /** Exact text the model is given for one segment; also the basis of every reuse hash. */
 export function novelSegmentSource(dataset: NovelDataset, segment: NovelSegment): string {
   if (segment.sourceText?.trim()) return segment.sourceText.trim();
-  const ids = new Set(segment.chapterIds);
-  return dataset.chapters.filter(chapter => ids.has(chapter.id)).sort((a, b) => a.index - b.index).map(chapter => chapter.content).join('\n\n').trim();
+  const chapterById = chapterMapFor(dataset.chapters);
+  return segment.chapterIds
+    .map(id => chapterById.get(id))
+    .filter((chapter): chapter is NovelChapter => Boolean(chapter))
+    .sort((a, b) => a.index - b.index)
+    .map(chapter => chapter.content)
+    .join('\n\n')
+    .trim();
 }
 
 export function novelChapterContext(dataset: NovelDataset, segment: NovelSegment): string {
-  const ids = new Set(segment.chapterIds);
-  return dataset.chapters.filter(chapter => ids.has(chapter.id)).map(chapter => `${chapter.id} | ${chapter.title} | ${chapter.startOffset ?? 0}-${chapter.endOffset ?? 0}`).join('\n');
+  const chapterById = chapterMapFor(dataset.chapters);
+  return segment.chapterIds
+    .map(id => chapterById.get(id))
+    .filter((chapter): chapter is NovelChapter => Boolean(chapter))
+    .map(chapter => `${chapter.id} | ${chapter.title} | ${chapter.startOffset ?? 0}-${chapter.endOffset ?? 0}`)
+    .join('\n');
 }
 
 export function novelAnalysisChannel(config?: ApiConfig, preset?: NovelAnalysisPreset): string | undefined {
@@ -74,12 +94,12 @@ export function buildNovelTaskPlan(dataset: NovelDataset, options: {
   const channel = novelAnalysisChannel(options.config, options.preset);
   const presetFingerprint = novelPresetFingerprint(options.preset);
   const channels = [...new Set([...(options.channels ?? []), ...(channel ? [channel] : [])])];
-  const reusableEvidence = options.reExtractEvidence ? 0 : dataset.segments.filter(segment => novelEvidenceReusable(dataset, segment, channels, presetFingerprint)).length;
+  const reusableIds = new Set(options.reExtractEvidence ? [] : dataset.segments.filter(segment => novelEvidenceReusable(dataset, segment, channels, presetFingerprint)).map(segment => segment.id));
+  const reusableEvidence = reusableIds.size;
   const notesReady = !options.reExtractEvidence && reusableEvidence === dataset.segments.length;
   const overviewReusable = !options.forceOverview && notesReady && Boolean(dataset.overviewInputHash && !dataset.overviewError && dataset.staticMaterial.summary?.trim()) ? 1 : 0;
   const units = buildNovelSemanticUnits(dataset);
   const inputBudget = Math.max(1000, Math.min(12000, Math.floor(options.inputBudget ?? dataset.taskPreparation?.maxTokens ?? 6000)));
-  const reusableIds = new Set(options.reExtractEvidence ? [] : dataset.segments.filter(segment => novelEvidenceReusable(dataset, segment, channels, presetFingerprint)).map(segment => segment.id));
   const batches = packNovelRequestBatches(dataset, units, inputBudget).map(batch => ({ ...batch, evidenceReusable: batch.parts.every(part => reusableIds.has(part.unitId)) }));
   const stages: NovelTaskPlan['stages'] = [
     { kind: 'background', label: '证据与背景批次', total: batches.length, reusable: batches.filter(batch => batch.evidenceReusable).length },

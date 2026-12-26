@@ -109,6 +109,11 @@ export default function TalentCodexOverlay({
   onClose,
 }: TalentCodexOverlayProps) {
   const drawn = new Set(drawnTalentIds);
+  const [rarityFilter, setRarityFilter] = useState<'all' | (typeof RARITY_ORDER)[number]>('all');
+  const rarityCounts = RARITY_ORDER
+    .map(rarity => ({ rarity, count: config.innateTalents.filter(talent => (talent.rarity ?? '普通') === rarity).length }))
+    .filter(item => item.count > 0);
+  const visibleRarities = rarityFilter === 'all' ? RARITY_ORDER : [rarityFilter];
 
   return (
     <OverlayPortal
@@ -128,8 +133,30 @@ export default function TalentCodexOverlay({
             <button type="button" onClick={onClose} aria-label="关闭天赋全典" title="关闭"><X size={19} /></button>
           </header>
 
+          <nav className="talent-codex-filters" aria-label="按稀有度筛选">
+            <button
+              type="button"
+              className={`talent-codex-filter${rarityFilter === 'all' ? ' is-active' : ''}`}
+              aria-pressed={rarityFilter === 'all'}
+              onClick={() => setRarityFilter('all')}
+            >
+              全部<span>{config.innateTalents.length}</span>
+            </button>
+            {rarityCounts.map(({ rarity, count }) => (
+              <button
+                type="button"
+                key={rarity}
+                className={`talent-codex-filter${rarityFilter === rarity ? ' is-active' : ''}`}
+                aria-pressed={rarityFilter === rarity}
+                onClick={() => setRarityFilter(rarity)}
+              >
+                {rarity}<span>{count}</span>
+              </button>
+            ))}
+          </nav>
+
           <div className="talent-codex-groups">
-            {RARITY_ORDER.map(rarity => {
+            {visibleRarities.map(rarity => {
               const talents = config.innateTalents.filter(talent => (talent.rarity ?? '普通') === rarity);
               if (talents.length === 0) return null;
               return (

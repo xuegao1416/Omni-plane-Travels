@@ -51,6 +51,12 @@ export function estimateHallLayout(width: number, height: number): HallLayout {
   };
 }
 
+/** A hall measured while hidden or zero-sized can carry NaN, which would blank the frame. */
+export function finiteLayout(layout: HallLayout): boolean {
+  return [layout.viewportWidth, layout.viewportHeight, layout.coreX, layout.coreY, layout.core, layout.lens].every(Number.isFinite)
+    && layout.slots.every(slot => Number.isFinite(slot.x) && Number.isFinite(slot.y));
+}
+
 /** Max horizontal distance from the axis the hall camera may take (stays inside the colonnade). */
 const INSIDE = 11.6;
 /** Highest the hall camera may rise: inside the vault, at least 2 m under the dome shell. */

@@ -8,7 +8,7 @@ import { createDefaultSimulationRuntimeState } from '../modules/schema';
 import { materializeNpcSurvivalStats, materializeNpcTierIndex } from '../utils/npcStats';
 import { getTimeSystemFromWorld, ensureWorldClockOnGameState } from '../time/worldClock';
 import { prepareGameplayState } from '../gameplay/statePreparation';
-import { normalizeGameStateV3 } from '../gameplay/protocols';
+import { synchronizeWorldFeatures } from '../gameplay/worldFeatures';
 
 
 export function createNewSessionManager(world: WorldDef | undefined): VariableManager {
@@ -17,7 +17,7 @@ export function createNewSessionManager(world: WorldDef | undefined): VariableMa
   manager.initializeWorldAndNotebook();
   const state = manager.getState();
   ensureWorldClockOnGameState(state, world);
-  const prepared = normalizeGameStateV3(prepareGameplayState(state, world?.modules, { mode: 'new' }).state);
+  const prepared = synchronizeWorldFeatures(prepareGameplayState(state, world?.modules, { mode: 'new' }).state, world);
   prepared.simulationRuntime = createDefaultSimulationRuntimeState();
   ensureWorldClockOnGameState(prepared, world);
   manager.setState(prepared);

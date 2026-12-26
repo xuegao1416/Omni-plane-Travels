@@ -65,6 +65,15 @@ export class MacroEngine {
 
   // ── 核心解析 ──
 
+  /** 世界书候选共享预设变量的读取视图。未入选条目的 setvar 不得影响其他条目。 */
+  resolveIsolated(template: string): string {
+    if (!template.includes('{{')) return template;
+    const child = new MacroEngine({ rng: this.rng, facts: this.facts });
+    child.variables = new Map(this.variables);
+    child.context = this.context;
+    return child.resolve(template);
+  }
+
   /**
    * 解析模板中的所有宏
    * 最多执行 10 轮嵌套解析直到没有变化

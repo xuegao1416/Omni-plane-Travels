@@ -29,7 +29,7 @@ const EMPTY_PROFESSION_CONFIG: ProfessionModuleSchema = {
 export default function StepPersonalInfo({
   personalInfo, setPersonalInfo, isFilling, fillElapsed, onAiFill, onCancelFill, hasApiConfig, worldModules,
   apiConfig, selectedWorld, allWorlds, worldEntry,
-  onNext, onPrev, onModalStateChange, phase = 'identity', showNavigation = true, hasProfessionStep, difficultyContent,
+  onNext, onPrev, onModalStateChange, phase = 'identity', showNavigation = true, hasProfessionStep, hasProfessionTree, difficultyContent,
 }: StepPersonalInfoProps) {
   const [npcEditorOpen, setNpcEditorOpen] = useState(false);
   const [directorReady, setDirectorReady] = useState(true);
@@ -39,8 +39,9 @@ export default function StepPersonalInfo({
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement>(null);
   const isIdentityPhase = phase === 'identity';
-  const hasProfessionModule = hasProfessionStep
+  const hasTalentStep = hasProfessionStep
     ?? Boolean(worldModules?.some(module => module.moduleId === 'profession' && module.enabled));
+  const hasProfessionModule = hasProfessionTree ?? hasTalentStep;
   const statModule = worldModules?.find(module => module.moduleId === 'stat' && module.enabled);
   const progressionModule = worldModules?.find(module => module.moduleId === 'progression' && module.enabled);
   const statConfig = statModule
@@ -158,7 +159,7 @@ export default function StepPersonalInfo({
         <small>{hasLoadoutContent ? '已配置内容可继续编辑' : '当前世界没有额外行囊限制'}</small>
       </div>
       <div className="ritual-loadout-intro">沿用当前世界已启用的模块；没有模块的分组会保持轻量，不制造空白数据。</div>
-      {!hasProfessionModule && statConfig && (
+      {!hasTalentStep && statConfig && (
         <div className="ritual-loadout-alloc">
           <StepAbilityAlloc
             statConfig={statConfig}

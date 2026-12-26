@@ -304,8 +304,8 @@ export const MODERN_COLORS: Record<MapLocationKind, string> = {
 };
 
 export const SCIFI_COLORS: Record<MapLocationKind, string> = {
-  capital: '#ff5cdc', city: '#3ee8ff', town: '#3ee8ff', village: '#7fd8ff', fortress: '#8aa4ff', port: '#3ee8ff', temple: '#c79bff',
-  academy: '#8aff6b', market: '#ffb84f', station: '#3ee8ff', ruin: '#ff8a5c', cave: '#ffb84f', landmark: '#e6ff4f', camp: '#4fffc4', wild: '#ff4f6b', home: '#7fd8ff',
+  capital: '#e4b660', city: '#7fd4dc', town: '#7fd4dc', village: '#a3d4de', fortress: '#8aa4ff', port: '#7fd4dc', temple: '#c79bff',
+  academy: '#a99bff', market: '#ffb84f', station: '#7fd4dc', ruin: '#ff8a5c', cave: '#ffb84f', landmark: '#f4dc9c', camp: '#86e0bf', wild: '#e8495c', home: '#a3d4de',
 };
 
 export function isSettlement(kind: MapLocationKind): boolean {

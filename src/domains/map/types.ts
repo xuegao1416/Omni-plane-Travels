@@ -102,6 +102,14 @@ export interface MapLocation {
   links?: MapLocationLinks;
   /** 游戏中由正文或 AI 新增的地点。 */
   origin?: 'world' | 'story';
+  /** 所属大地点 id：有值时表示挂在该大地点下的局部小地点（如城内街区、村头村尾、周边渡口），不在大舆图上占坐标，而在局部拓扑小地图中展示。 */
+  parentId?: string;
+  /** 相对父地点或相邻参考点的方位（东 / 西北 / 村尾等），供局部小地图自动排版。 */
+  relativeDirection?: string;
+  /** 相对相邻参考点的预估步行分钟数，供局部小地图与赶路估算。 */
+  relativeMinutes?: number;
+  /** 多界舆图下所属界域 id（如 'renjie' / 'lingjie'）。 */
+  realmId?: string;
 }
 
 export interface MapRoute {
@@ -165,6 +173,37 @@ export interface MapTravelSettings {
   ambush?: boolean;
 }
 
+/** 多界舆图的解锁条件：满足任一条件即视为已解锁。 */
+export interface MapRealmUnlockRule {
+  /** 最低成长阶段序号（如灵界需要 6 = 炼虚期）。 */
+  minTier?: number;
+  /** 任一标记为真即解锁（如 `['已飞升灵界']`）。 */
+  flags?: string[];
+  /** 开局选择的导演阶段属于此列表时自动解锁（如卷七/卷八灵界起点）。 */
+  directorStages?: string[];
+}
+
+/** 独立的一界全幅舆图（如人界全图、灵界全图）。 */
+export interface MapRealmSchema {
+  id: string;
+  name: string;
+  title?: string;
+  description?: string;
+  theme?: MapThemeSetting;
+  landform?: MapLandform;
+  scale?: MapScale;
+  seed: number;
+  width?: number;
+  height?: number;
+  metersPerUnit?: number;
+  startLocationId?: string;
+  regions: MapRegion[];
+  locations: MapLocation[];
+  routes: MapRoute[];
+  features?: MapFeature[];
+  unlock?: MapRealmUnlockRule;
+}
+
 /** 世界定义里的地图（moduleConfig）。 */
 export interface MapModuleSchema {
   version: 1;
@@ -187,6 +226,10 @@ export interface MapModuleSchema {
   features?: MapFeature[];
   /** 1 个地图单位代表多少米（比例尺与 3D 楼高用）；不写时按尺度：城区 10、一方 50、天下 200。 */
   metersPerUnit?: number;
+  /** 多界独立舆图（如人界 + 灵界）。存在时按玩家是否飞升/解锁动态切换展示界域。 */
+  realms?: MapRealmSchema[];
+  /** 跨界通道（连接不同 realm 的地点，供寻路与跨界飞升使用，不画在单界底图上）。 */
+  realmPortals?: MapRoute[];
 }
 
 export interface MapTrailEntry {

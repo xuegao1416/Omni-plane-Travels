@@ -51,7 +51,7 @@
 @keyframes pk-drift { from { transform: translateY(20px); opacity: 0; } 15% { opacity: .55; } 85% { opacity: .55; } to { transform: translateY(-120px); opacity: 0; } }
 
 .creation-ritual-shell__stage { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(220px, 30%) minmax(0, 1fr); width: 100%; min-height: 0; }
-.creation-ritual-shell__stage.is-step-1, .creation-ritual-shell__stage.is-step-3 { grid-template-columns: minmax(0, 1fr); }
+.creation-ritual-shell__stage.is-step-1, .creation-ritual-shell__stage.is-step-3, .creation-ritual-shell__stage.is-timeline { grid-template-columns: minmax(0, 1fr); }
 .creation-ritual-shell__anchor { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 0; padding: 24px 18px; }
 .creation-ritual-shell__anchor:empty { display: none; }
 .creation-ritual-shell__anchor::after { content: ''; position: absolute; top: 8%; bottom: 8%; right: 0; width: 1px; background: linear-gradient(180deg, transparent, rgba(var(--d-gold-bg, 233, 207, 150), .38), transparent); }
@@ -70,7 +70,7 @@
 .pl-gate__sill { position: absolute; left: 0; right: 0; bottom: 4%; height: 7px; border-radius: 3px; background: linear-gradient(180deg, rgb(var(--d-cream-bg, 255, 241, 200)), rgb(var(--d-brass-bg, 184, 136, 63)) 60%, rgb(var(--d-bronze-bg, 77, 51, 15))); box-shadow: 0 4px 10px rgba(var(--d-shade, 0, 0, 0), calc(.6 * var(--d-shade-k, 1))), 0 0 18px rgba(var(--d-gold, 242, 212, 142), .25); }
 .departure-gate-preview > span:last-child { position: absolute; top: calc(100% + 12px); left: 50%; z-index: 1; transform: translateX(-50%); color: rgb(var(--d-cream, 242, 227, 189)); font: 600 15px/1.3 var(--pl-font-serif); letter-spacing: .24em; white-space: nowrap; text-shadow: 0 2px 6px rgba(var(--d-shade, 0, 0, 0), calc(.8 * var(--d-ts-k, 1))); }
 
-.creation-ritual-shell__scroll { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 22px 26px 26px; animation: pk-step-in .45s var(--pk-ease); }
+.creation-ritual-shell__scroll { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 22px 26px 36px; animation: pk-step-in .45s var(--pk-ease); }
 @keyframes pk-step-in { from { opacity: 0; transform: translateY(10px); } }
 
 /* Footer rail */

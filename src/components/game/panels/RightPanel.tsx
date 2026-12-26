@@ -1,4 +1,4 @@
-import { Clock,MapPin,Cloud,Heart,Zap,Swords } from 'lucide-react';
+import { Clock,MapPin,Cloud,Heart,Zap,Swords,Compass } from 'lucide-react';
 import type { GameState } from '../../../schema/variables';
 import type { WorldSystemData,ProgressionConfig } from '../../../modules/schema';
 import type { EconomyViewModel } from '../../../domains/economy/viewModel';
@@ -87,7 +87,7 @@ export default function RightPanel({ gameState, worldId, resourcesView, onResour
   const world = gameState.世界;
   const player = gameState.玩家;
   const worldDef = worldId ? findWorldDef(worldId) : null;
-  const clockConfig = getTimeSystemFromWorld(worldDef ?? undefined);
+  const clockConfig = getTimeSystemFromWorld(worldDef ?? undefined, world.当前时间线?.id);
   const displayWorldTime = world.时间系统.时钟
     ? formatWorldClock(world.时间系统.时钟, clockConfig)
     : world.时间系统.当前时间;
@@ -163,9 +163,20 @@ export default function RightPanel({ gameState, worldId, resourcesView, onResour
             </span>
           ) : (
             <>
+              {world.当前时间线?.name && (
+                <StatusRow
+                  icon={<Compass size={13} />}
+                  text={`${world.当前时间线.name}${world.当前时间线.eraLabel ? `（${world.当前时间线.eraLabel}）` : ''}`}
+                  muted
+                />
+              )}
               {displayWorldTime && <StatusRow icon={<Clock size={13} />} text={displayWorldTime} />}
               {toDisplayText(world.空间定位.当前位置) && <StatusRow icon={<MapPin size={13} />} text={toDisplayText(world.空间定位.当前位置)} />}
               {toDisplayText(world.时间系统.当前天气) && <StatusRow icon={<Cloud size={13} />} text={toDisplayText(world.时间系统.当前天气)} />}
+              {world.状态轴 && Object.entries(world.状态轴).map(([axis, fields]) => {
+                const value = toDisplayText(fields?.['当前阶段']) || Object.values(fields ?? {}).map(v => toDisplayText(v)).filter(Boolean).join(' · ');
+                return value ? <StatusRow key={axis} icon={<Compass size={12} />} text={`${axis}：${value}`} muted /> : null;
+              })}
               {combatV3Enabled && <StatusRow icon={<Swords size={13} />} text={`战斗风险：${combatRiskLabel}（旅程开始后锁定）`} muted />}
             </>
           )}

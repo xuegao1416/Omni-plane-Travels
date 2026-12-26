@@ -70,7 +70,8 @@ import { normalizeCombatEncounterRequest,type CombatCommandInputV2,type CombatEn
 import { applyNarrativeDecision,createNarrativeDecisionRecord,type NarrativeDecisionRecord } from '../../gameplay/narrativeDecision';
 import { resolveAbilityProposalOnGameState } from '../../gameplay/abilitySystem';
 import { chooseAutomaticCommand,prepareCombatEncounterRequest,type CombatAutoStrategy,type CombatStatRanges } from '../../gameplay/combatV2';
-import { CombatNarrationCoordinator,applyV3CombatCommand,buildLocalCombatContinuation,isCombatFeatureEnabled,isCombatInteractionPaused,preserveCombatOwnedState,requestFromNarrativeAction,retryV3Combat,startV3Combat } from '../../gameplay/combatRuntime';
+import { CombatNarrationCoordinator,applyV3CombatCommand,buildLocalCombatContinuation,isCombatInteractionPaused,preserveCombatOwnedState,requestFromNarrativeAction,retryV3Combat,startV3Combat } from '../../gameplay/combatRuntime';
+import { isGraphicalCombatEnabled } from '../../gameplay/worldFeatures';
 
 const ABILITY_COMMANDS = {
   talent: 'unlockTalent', learn: 'learnSkill', use: 'useSkill', awaken: 'awaken', equip: 'equip', unequip: 'unequip', respec: 'respec',
@@ -182,9 +183,10 @@ export default function GameScreen() {
   const savedPortraits = useStoredImageUrls(Object.fromEntries(Object.entries(gameState.人物档案 ?? {})
     .map(([id, npc]) => [id, (npc as any).portraitBlobKey || `portrait-${id}`])));
   const apiConfig = useConfigStore(s => s.apiConfig);
+  const boundWorld = engine.variableManager.getBoundWorld();
   const worldDef = useMemo(() => {
-    try { return findWorldDef(state.selectedWorld); } catch { return undefined; }
-  }, [state.selectedWorld]);
+    try { return findWorldDef(state.selectedWorld, boundWorld); } catch { return undefined; }
+  }, [state.selectedWorld, boundWorld]);
   const worldArtwork = useMemo(() => worldDef ? resolveWorldArtwork(worldDef).src : undefined, [worldDef]);
   const combatPortraits = useMemo(() => {
     const result: Record<string, { src?: string; gender?: string }> = {
@@ -198,7 +200,7 @@ export default function GameScreen() {
   const hasBusinessModule = !!worldDef?.modules?.some(m => m.moduleId === 'business' && m.enabled);
   const hasProfessionModule = isProfessionModuleEnabled(worldDef);
   const hasMapModule = isMapModuleEnabled(worldDef);
-  const combatV3Enabled = isCombatFeatureEnabled(gameState);
+  const combatV3Enabled = isGraphicalCombatEnabled(worldDef, gameState);
   const readOnly = engine.isReadOnly;
   const pendingAbilityProposals = Object.values(gameState.v3?.pendingAbilityProposals ?? {});
   const worldSystem = useMemo((): WorldSystemData => {
@@ -212,8 +214,8 @@ export default function GameScreen() {
       if (!mod.enabled) continue;
       if (mod.moduleId === 'profession' && !isProfessionModuleEnabled(worldDef)) continue;
       const key = keyMap[mod.moduleId];
-      if (!key || (!(mod.moduleConfig) && mod.moduleId !== 'dice')) continue;
-      const config = (mod.moduleConfig || createDefaultDiceModule()) as Record<string, any>;
+      if (!key || (!mod.moduleConfig && mod.moduleId !== 'dice' && mod.moduleId !== 'combat')) continue;
+      const config = (mod.moduleConfig ?? (mod.moduleId === 'dice' ? createDefaultDiceModule() : {})) as Record<string, any>;
       if (mod.moduleId === 'stat') {
         const live = gameState.玩家?.生存状态 ?? {};
         const statConfig: Record<string, any> = { ...config };
@@ -327,7 +329,7 @@ export default function GameScreen() {
     if (engine.isReadOnly) return;
     const previousState = engine.variableManager.getState();
     let committedState = nextState;
-    if (record && (record.action.type === 'start_combat' || record.action.type === 'combat.encounter.requested') && isCombatFeatureEnabled(nextState)) {
+    if (record && (record.action.type === 'start_combat' || record.action.type === 'combat.encounter.requested') && isGraphicalCombatEnabled(worldDef, nextState)) {
       const request = record.action.type === 'combat.encounter.requested' ? record.action.request : record.action.request;
       if (request) {
         const decisionState = synchronizeCombatAbilities(structuredClone(nextState));
@@ -350,7 +352,7 @@ export default function GameScreen() {
     bumpVersion();
     eventBus.emit(EVENTS.VARIABLE_UPDATE_ENDED);
     setNotification('选择已保存，将在下一次成功正文中承接');
-  }, [engine, bumpVersion, combatOptions, synchronizeCombatAbilities]);
+  }, [engine, bumpVersion, combatOptions, synchronizeCombatAbilities, worldDef]);
 
   const handleTypedCombatRequest = useCallback(async (payload: unknown) => {
     if (!combatV3Enabled || engine.isReadOnly) return;

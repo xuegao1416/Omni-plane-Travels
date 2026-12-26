@@ -1,10 +1,10 @@
 import { findWorldDef } from '../../../../data/worldLoader';
-import type { WorldBookEntryDef } from '../../../../data/worlds-schema';
+import type { WorldBookEntryDef, WorldDef } from '../../../../data/worlds-schema';
 import type { MappedEntry } from './types';
 
 /** Map raw WorldBookEntryDef[] into MappedEntry[] */
-export function mapEntries(worldId: string): MappedEntry[] {
-  const world = findWorldDef(worldId);
+export function mapEntries(worldId: string, bound?: WorldDef): MappedEntry[] {
+  const world = findWorldDef(worldId, bound);
   const wbEntries: WorldBookEntryDef[] = world?.worldBookEntries ?? [];
 
   return wbEntries.map((e: WorldBookEntryDef, i: number) => ({
@@ -14,9 +14,10 @@ export function mapEntries(worldId: string): MappedEntry[] {
     constant: !!e.constant,
     enabled: !e.disable,
     keys: e.key ?? [],
-    position: (e.position ?? 'after_char') as 'before_char' | 'after_char',
+    position: e.position ?? 'after_char',
+    role: e.role,
     order: e.order ?? 0,
-    depth: e.depth ?? 0,
+    depth: e.depth ?? 4,
     entryType: e.entryType,
   }));
 }

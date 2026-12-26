@@ -48,11 +48,13 @@ function discard(engine: DawnEngine) {
   engine.dispose();
 }
 
-export default memo(function DawnScene({ phase }: { phase: ScenePhase }) {
+export default memo(function DawnScene({ phase, paused = false }: { phase: ScenePhase; paused?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<DawnEngine | null>(null);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const [status, setStatus] = useState<'loading' | 'ready' | 'fallback'>('loading');
   const [generation, setGeneration] = useState(0);
 
@@ -61,6 +63,7 @@ export default memo(function DawnScene({ phase }: { phase: ScenePhase }) {
     if (!host) return undefined;
     const engine = acquire(host, phaseRef.current);
     if (!engine) { setStatus('fallback'); return undefined; }
+    engine.setPaused(pausedRef.current);
     engineRef.current = engine;
     let alive = true;
     let retry: number | null = null;
@@ -97,6 +100,7 @@ export default memo(function DawnScene({ phase }: { phase: ScenePhase }) {
   }, [generation]);
 
   useEffect(() => { engineRef.current?.setPhase(phase); }, [phase]);
+  useEffect(() => { engineRef.current?.setPaused(paused); }, [paused]);
 
   return (
     <div ref={hostRef} className={`dw-scene is-${status} is-${phase}`} aria-hidden="true">

@@ -3,6 +3,7 @@
 import type { ApiConfig } from './types';
 import { buildEndpoint,prepareFetchRequest,getRequestTimeoutMs } from './client';
 import { nativeFetch } from '../utils/nativeFetch';
+import { estimateWorldBookTokens, WorldBookBudgetTracker } from '../worldbook/budget';
 
 /**
  * 尝试从 AI 回复内容中提取变量更新 JSON
@@ -117,11 +118,14 @@ export async function callAuxiliaryApi(
 
 }
 
-// 从世界书提取变量更新规则
-export function extractVariableRules(entries: { comment: string; content: string; enabled: boolean }[]): string {
-  return entries
-    .filter(e => e.enabled && e.comment.includes('[mvu_update]'))
-    .map(e => e.content)
-    .filter(Boolean)
-    .join('\n\n');
+// 变量提取是另一次模型请求。只取带专用标记的规则，按该请求的独立预算整条取舍。
+export function extractVariableRules(
+  entries: Array<{ comment: string; content: string; enabled: boolean; order?: number; ignoreBudget?: boolean }>,
+  budget = new WorldBookBudgetTracker({}),
+): string {
+  const rules = entries.filter(e => e.enabled && e.content && e.comment.includes('[mvu_update]'));
+  return rules.sort((a, b) => (b.order ?? 0) - (a.order ?? 0))
+    .filter(e => budget.admit('world', estimateWorldBookTokens(e.content), e.ignoreBudget === true))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map(e => e.content).join('\n\n');
 }

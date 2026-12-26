@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ChevronRight, Globe, Loader, PackageCheck, Palette, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Globe, Loader, PackageCheck, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { getWebEvent } from '../../modules/eventDb';
 import { useWorkshopStore } from '../../stores/workshopStore';
 import { forgetLocalTarget } from '../../workshop/installs';
 import { WORKSHOP_STATUS_LABELS } from '../../workshop/protocol';
 import { executeInstall, previewInstall, previewUninstall, setInstalledEventsEnabled, uninstall, type InstalledEntry } from '../../workshop/service';
-import { VISUAL_THEME_CHANGED, activateVisualTheme, getActiveVisualThemeId } from '../../workshop/visualTheme';
 import { getModuleWorldStatus } from '../../workshop/moduleWorlds';
 import { EmptyState, FeedbackNotice, InlineConfirm, Notice, Spinner, formatDate, typeMeta, useWorkshopAction } from './shared';
 import WorkshopModuleWorlds from './WorkshopModuleWorlds';
@@ -21,7 +20,6 @@ async function updateOne(itemId: string): Promise<string[]> {
 export default function WorkshopInstalled({ onOpen }: { onOpen: (id: string) => void }) {
   const { installed, installedLoaded, installedOffline, refreshInstalled } = useWorkshopStore();
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
-  const [activeTheme, setActiveTheme] = useState<string | null>(() => getActiveVisualThemeId());
   const [confirming, setConfirming] = useState<string | null>(null);
   /** 玩法模块：已在几个世界启用（undefined = 本机找不到模块）。 */
   const [moduleWorlds, setModuleWorlds] = useState<Record<string, number | undefined>>({});
@@ -29,11 +27,6 @@ export default function WorkshopInstalled({ onOpen }: { onOpen: (id: string) => 
   const { busy, feedback, setFeedback, run } = useWorkshopAction();
 
   useEffect(() => { void refreshInstalled(); }, [refreshInstalled]);
-  useEffect(() => {
-    const sync = () => setActiveTheme(getActiveVisualThemeId());
-    window.addEventListener(VISUAL_THEME_CHANGED, sync);
-    return () => window.removeEventListener(VISUAL_THEME_CHANGED, sync);
-  }, []);
 
   const loadEnabled = useCallback(async () => {
     const next: Record<string, boolean> = {};
@@ -77,12 +70,6 @@ export default function WorkshopInstalled({ onOpen }: { onOpen: (id: string) => 
     }, () => (next ? `已启用「${entry.record.title}」，下一回合起生效` : `已停用「${entry.record.title}」`));
   };
 
-  const toggleTheme = (entry: InstalledEntry) => {
-    const id = entry.record.targets.find(target => target.kind === 'asset')?.id ?? null;
-    const using = activeTheme !== null && activeTheme === id;
-    void run(`theme-${entry.record.itemId}`, () => activateVisualTheme(using ? null : id), () => (using ? '已恢复默认色板' : `已使用主题「${entry.record.title}」`));
-  };
-
   const forgetMissing = (entry: InstalledEntry) => {
     void run(`forget-${entry.record.itemId}`, async () => {
       for (const target of entry.missingTargets) await forgetLocalTarget(target.kind, target.id);
@@ -122,7 +109,6 @@ export default function WorkshopInstalled({ onOpen }: { onOpen: (id: string) => 
           const meta = typeMeta(record.type);
           const Icon = meta.icon;
           const hasEvents = record.targets.some(target => target.kind === 'event');
-          const themeId = record.type === 'visual_theme' ? record.targets.find(target => target.kind === 'asset')?.id : undefined;
           const moduleId = record.type === 'gameplay_module' ? record.targets.find(target => target.kind === 'module')?.id : undefined;
           const moduleMissing = moduleId !== undefined && entry.missingTargets.some(target => target.kind === 'module' && target.id === moduleId);
           const worldCount = moduleWorlds[record.itemId];
@@ -158,11 +144,6 @@ export default function WorkshopInstalled({ onOpen }: { onOpen: (id: string) => 
                 {moduleId && !moduleMissing && (
                   <button type="button" aria-expanded={openModule === record.itemId} disabled={busy !== null} onClick={() => setOpenModule(current => (current === record.itemId ? null : record.itemId))}>
                     <Globe size={14} />世界与存档
-                  </button>
-                )}
-                {themeId && (
-                  <button type="button" aria-pressed={activeTheme === themeId} disabled={busy !== null} onClick={() => toggleTheme(entry)}>
-                    <Palette size={14} />{activeTheme === themeId ? '使用中 · 停用' : '使用主题'}
                   </button>
                 )}
                 {entry.missingTargets.length > 0 && entry.missingTargets.length === record.targets.length && (

@@ -51,6 +51,13 @@ describe('变量注册表', () => {
     expect(state.玩家.货币资源.主货币.数量).toBe(100);
   });
 
+  test('小数增减不留下二进制误差', () => {
+    const state = baseState();
+    state.玩家.货币资源.主货币.数量 = 25790.6;
+    expect(facts.add(state, 'player.currency', 2.2, 'ai').ok).toBe(true);
+    expect(state.玩家.货币资源.主货币.数量).toBe(25792.8);
+  });
+
   test('物品数量写入自动建档，清零后移除', () => {
     const state = baseState();
     facts.add(state, 'player.items.火把', 2, 'event');
@@ -169,6 +176,17 @@ describe('玩法宿主', () => {
       'counter.bumped': (state, event, context) => { if (Number(event.payload.value) >= 4) context.note('计数到了四。'); },
     },
   };
+
+  test('一个模块生成摘要失败不会吞掉其他模块给正文和变量的状态', () => {
+    const state = baseState();
+    const host = new GameplayHost(undefined, [
+      { id: 'broken', label: '损坏模块', resolveConfig: () => ({}), summarize: () => { throw new Error('配置缺失'); } },
+      { ...counter, summarize: () => '进度 2' },
+    ], state);
+    for (const target of ['main', 'extraction'] as const) {
+      expect(host.summarize(state, target)).toEqual([{ moduleId: 'counter', label: '计数', text: '进度 2' }]);
+    }
+  });
 
   test('命令失败不改状态；成功后事件链触发备注并写入日志', () => {
     const state = baseState();

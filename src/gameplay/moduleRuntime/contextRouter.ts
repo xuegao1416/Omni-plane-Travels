@@ -1,9 +1,12 @@
 import type { WorldDef } from '../../data/worlds-schema';
-import type { CombatScalingStatId, ProfessionAbilityDef, ProfessionModuleSchema, StatModuleSchema } from '../../modules/schema';
+import type { CombatScalingStatId, ProfessionAbilityDef, ProfessionModuleSchema, ProgressionConfig, StatModuleSchema } from '../../modules/schema';
+import { findStat, statCap, statsModule } from '../../domains/stats/module';
+import { tierName } from '../../domains/progression/module';
+import { formatPlayerContext } from './playerContext';
 import { resolveProfessionBinding } from '../../data/professions';
 import type { GameState, Task } from '../../schema/variables';
 import { describeProfessionAbilityMechanics, describeProfessionMechanics } from '../profession';
-import { isProfessionModuleEnabled } from '../profession/featureGate';
+import { hasProfessionContent, isProfessionModuleEnabled } from '../profession/featureGate';
 import { getSixDimSemantic } from '../../modules/xpAlgorithm';
 import type { ModuleRuntimeId } from './types';
 
@@ -12,6 +15,8 @@ export type ModuleContextTarget = 'main' | 'extraction';
 export interface ModuleContextProjection {
   state: GameState;
   summary: string;
+  /** 已持有的能力、公开事件结果和可见面板，独立于临时关键词命中。 */
+  playerContext: string;
   /** 只包含当前职业的静态定义；不把其他职业整棵树塞进每轮上下文。 */
   professionDetail?: string;
   relevantModuleIds: ModuleRuntimeId[];
@@ -23,7 +28,7 @@ const MODULE_KEYWORDS: Record<ModuleRuntimeId, string[]> = {
   survival: ['喝水', '饮水', '口渴', '饥饿', '食物', '采集', '制作', '配方', '生存资源', '材料'],
   business: ['经营', '资金', '收入', '支出', '购买', '出售', '资产', '库存', '交易', '雇员'],
   dice: ['骰子', '掷骰', '检定', '大成功', '大失败', 'dc'],
-  profession: ['职业', '技能', '能力', '天赋', '被动', '专精', '觉醒', '技能点', '天赋点', '攻击', '战斗', '施法', '出招', '治疗'],
+  profession: ['职业', '技能', '能力', '异能', '武学', '功法', '天赋', '被动', '专精', '觉醒', '技能点', '天赋点', '攻击', '战斗', '施法', '出招', '治疗'],
 };
 
 const MODULE_ALIASES: Record<string, ModuleRuntimeId | undefined> = {
@@ -42,9 +47,10 @@ function clone<T>(value: T): T {
 }
 
 function addTaskSignals(task: Task, relevant: Set<ModuleRuntimeId>): void {
-  const stages = task.阶段 ?? [];
+  const stages = Array.isArray(task.阶段) ? task.阶段 : [];
   const sources = [task, ...stages] as Array<Task | NonNullable<Task['阶段']>[number]>;
   for (const source of sources) {
+    if (!source) continue;
     if (source.属性需求?.length) relevant.add('stat');
     if (source.资源需求?.length) relevant.add('survival');
     if (source.技能需求?.length) relevant.add('profession');
@@ -112,7 +118,7 @@ function detectRelevantModules(
     survival: Object.entries(state.玩家.生存资源 ?? {}).flatMap(([id, value]) => [id, value.name ?? '']),
     business: (state.玩家.经营资产?.资产列表 ?? []).flatMap(asset => [asset.id, asset.名称]),
     profession: [
-      ...Object.keys(state.玩家.技能系统 ?? {}),
+      ...Object.entries(state.玩家.技能系统 ?? {}).flatMap(([id, item]) => [id, item?.名称 ?? '']),
       ...Object.keys(state.玩家.能力系统?.已掌握技能 ?? {}),
       ...Object.keys(state.玩家.能力系统?.已解锁天赋 ?? {}),
       ...Object.entries(state.玩家.能力系统?.职业状态?.已解锁能力 ?? {}).flatMap(([id, item]) => [id, item.名称 ?? '']),
@@ -122,7 +128,7 @@ function detectRelevantModules(
   };
   for (const [moduleId, tokens] of Object.entries(runtimeTokens) as Array<[ModuleRuntimeId, string[] | undefined]>) {
     if (!enabled.has(moduleId)) continue;
-    if (tokens?.some(token => token.trim().length >= 2 && normalized.includes(token.trim().toLowerCase()))) {
+    if (tokens?.some(token => typeof token === 'string' && token.trim().length >= 2 && normalized.includes(token.trim().toLowerCase()))) {
       relevant.add(moduleId);
     }
   }
@@ -137,15 +143,20 @@ function detectRelevantModules(
   return relevant;
 }
 
-function summaryFor(state: GameState, enabled: Set<ModuleRuntimeId>): string {
+function summaryFor(state: GameState, enabled: Set<ModuleRuntimeId>, world?: WorldDef): string {
   const parts: string[] = [];
   const player = state.玩家;
   if (enabled.has('stat')) {
-    const values = Object.values(player.生存状态 ?? {}).filter(value => typeof value === 'number') as number[];
-    const lowest = values.length ? Math.min(...values) : 100;
-    parts.push(`属性:${lowest <= 20 ? '濒危' : lowest <= 45 ? '欠佳' : '稳定'}`);
+    // 与属性模块共用生命上限。六维、资源和可从零开始的特色属性不表示伤势。
+    const config = statsModule.resolveConfig(world, state);
+    const hp = config && findStat(config.stat, 'attrA');
+    if (config && hp) parts.push(`属性:${hp.name} ${player.生存状态.血量}/${statCap(config, state, hp)}`);
   }
-  if (enabled.has('progression')) parts.push(`成长:Lv.${player.当前段位索引 ?? 0}/${player.当前经验值 ?? 0}XP`);
+  if (enabled.has('progression')) {
+    const config = world?.modules?.find(m => m.moduleId === 'progression' && m.enabled)?.moduleConfig as ProgressionConfig | undefined;
+    const tier = player.当前段位索引 ?? 0;
+    parts.push(`成长:${config ? tierName(config, tier) : 'Lv.' + tier}/${player.当前经验值 ?? 0}XP`);
+  }
   if (enabled.has('survival')) {
     // 资源模块（state.resources）优先；旧存档迁移前仍读旧字段。
     const ledger = state.resources;
@@ -177,7 +188,7 @@ export function projectProfessionModuleConfig(
   const module = worldDef?.modules?.find(item => item.moduleId === 'profession' && item.enabled);
   if (!module) return undefined;
   const config: ProfessionModuleSchema = resolveProfessionBinding(module.moduleConfig);
-  if (!config.professions.length) return undefined;
+  if (!hasProfessionContent(config)) return undefined;
   const runtime = state.玩家.能力系统?.职业状态;
   const current = config.professions.find(item => item.id === runtime?.职业ID);
   const ownedAbilityIds = new Set(Object.keys(runtime?.已解锁能力 ?? {}));
@@ -232,21 +243,20 @@ function professionDetailFor(state: GameState, worldDef: WorldDef | undefined, r
     return `${statId}=${definition?.name ?? getSixDimSemantic(statId).label}(${getSixDimSemantic(statId, definition).label}，当前${state.玩家.生存状态[statId] ?? 0})`;
   });
   const innate = projected.innateTalents.map(item => `${item.name}${describeProfessionMechanics(item.mechanics, statConfig) ? `（${describeProfessionMechanics(item.mechanics, statConfig)}）` : ''}`);
-  const awakened = Object.keys(state.玩家.能力系统?.后天天赋 ?? {});
-  const freeSkills = Object.keys(state.玩家.技能系统 ?? {});
   return [
     `当前职业:${runtime.职业名称}(Lv.${runtime.职业等级},能力点${runtime.能力点})`,
     '执行规则：已解锁职业能力与已选先天天赋的数值机制是唯一机械事实；可改变叙事表现，但不得临时改写基础值、倍率、行动点、冷却或检定加值。未解锁节点不能视为玩家已掌握。',
     statLegend.length ? `公式属性映射:${statLegend.join('；')}` : '',
     abilities.length ? `当前职业树:${abilities.join('；')}` : '',
     innate.length ? `先天天赋:${innate.join('、')}` : '',
-    awakened.length ? `后天觉醒:${awakened.join('、')}` : '',
-    freeSkills.length ? `自由技能:${freeSkills.join('、')}` : '',
   ].filter(Boolean).join('\n').slice(0, 2200);
 }
 
 function stripAllModuleState(state: GameState): GameState {
-  const projected = clone(state) as any;
+  // 模块逻辑、待确认提案、战斗检查点（含历史快照）都不应作为当前玩家状态发给模型。
+  const { customModules, customModuleBindingWarnings, customModuleBindingsInitialized, v3, flags, ...core } = state;
+  const projected = clone(core) as any;
+  if (v3) projected.v3 = { schemaVersion: 3, featureFlags: clone(v3.featureFlags) };
   delete projected.moduleRevisions;
   delete projected.dice;
   delete projected.玩家.生存状态;
@@ -298,7 +308,6 @@ function attachRelevantState(projected: GameState, source: GameState, relevant: 
       先天天赋: clone(abilities.先天天赋 ?? {}),
       后天天赋: clone(abilities.后天天赋 ?? {}),
     } : clone(abilities);
-    target.玩家.技能系统 = clone(source.玩家.技能系统 ?? {});
   }
 }
 
@@ -319,15 +328,19 @@ export function buildModuleContextProjection(options: {
 
   const state = stripAllModuleState(options.state);
   attachRelevantState(state, options.state, relevant);
+  const input = `${options.userText ?? ''}\n${options.aiText ?? ''}`;
+  const skills = options.state.玩家.技能系统 ?? {};
+  // 正文用独立的能力摘要，提取时只补充本轮提及的原始技能记录，便于按原键更新。
+  if (options.target === 'extraction') {
+    const mentioned = Object.entries(skills).filter(([id, skill]) => input.includes(id) || (skill?.名称 && input.includes(skill.名称)));
+    if (mentioned.length) state.玩家.技能系统 = clone(Object.fromEntries(mentioned));
+  }
   return {
     state,
-    summary: summaryFor(options.state, enabled),
+    summary: summaryFor(options.state, enabled, options.worldDef),
+    playerContext: formatPlayerContext(options.state, options.worldDef, input),
     ...(relevant.has('profession') ? {
-      professionDetail: professionDetailFor(
-        options.state,
-        options.worldDef,
-        `${options.userText ?? ''}\n${options.aiText ?? ''}`,
-      ),
+      professionDetail: professionDetailFor(options.state, options.worldDef, input),
     } : {}),
     relevantModuleIds: [...relevant],
   };

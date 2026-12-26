@@ -225,6 +225,37 @@ export function validateGeneratedMap(value: unknown, required: readonly string[]
   const issues: MapIssue[] = [];
   const data = rec(value);
   if (!data) return [{ level: 'error', path: '(整体)', message: '必须是一个 JSON 对象' }];
+  if (Array.isArray(data.realms) && data.realms.length > 0) {
+    const allNames = new Map<string, number>();
+    const allKeys = new Set<string>();
+    data.realms.forEach((rawRealm, realmIndex) => {
+      const realm = rec(rawRealm);
+      const prefix = `realms[${realmIndex}]`;
+      if (!realm) { issues.push({ level: 'error', path: prefix, message: '界域必须是对象' }); return; }
+      for (const issue of validateGeneratedMap(realm, [], options)) {
+        issues.push({ ...issue, path: `${prefix}.${issue.path}` });
+      }
+      for (const rawLoc of Array.isArray(realm.locations) ? realm.locations : []) {
+        const loc = rec(rawLoc);
+        const name = typeof loc?.name === 'string' ? loc.name.trim() : '';
+        if (name) {
+          allNames.set(name, (allNames.get(name) ?? 0) + 1);
+          allKeys.add(name);
+        }
+        if (typeof loc?.id === 'string') allKeys.add(loc.id);
+      }
+    });
+    for (const [name, count] of allNames) if (count > 1) issues.push({ level: 'error', path: 'realms', message: `跨界地点「${name}」重复出现了 ${count} 次` });
+    for (const name of required) if (!allNames.has(name)) issues.push({ level: 'error', path: 'realms', message: `缺少必须出现的地点「${name}」` });
+    (Array.isArray(data.realmPortals) ? data.realmPortals : []).forEach((item, index) => {
+      const route = rec(item);
+      for (const end of ['from', 'to'] as const) {
+        const key = typeof route?.[end] === 'string' ? route[end] as string : '';
+        if (!key || !allKeys.has(key)) issues.push({ level: 'error', path: `realmPortals[${index}].${end}`, message: `跨界通道端点「${key || '空'}」不是已有地点` });
+      }
+    });
+    return issues;
+  }
   const locations = Array.isArray(data.locations) ? data.locations : null;
   if (!locations) return [{ level: 'error', path: 'locations', message: 'locations 必须是数组' }];
   if (!options.placement && locations.length < 3) issues.push({ level: 'error', path: 'locations', message: '至少需要 3 个地点' });

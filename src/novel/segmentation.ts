@@ -1,12 +1,64 @@
 import { v4 as uuid } from 'uuid';
 import type { NovelChapter, NovelSegment } from './types';
 
+function isWhitespaceCode(code: number): boolean {
+  return code === 0x20
+    || (code >= 0x09 && code <= 0x0d)
+    || code === 0xa0
+    || code === 0x1680
+    || (code >= 0x2000 && code <= 0x200a)
+    || code === 0x2028
+    || code === 0x2029
+    || code === 0x202f
+    || code === 0x205f
+    || code === 0x3000
+    || code === 0xfeff;
+}
+
+function isCjkCode(code: number): boolean {
+  return (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff);
+}
+
+export function measureNovelTokenCounts(
+  source: string,
+  start = 0,
+  end = source.length,
+): { cjk: number; other: number } {
+  let cjk = 0;
+  let other = 0;
+  const from = Math.max(0, start);
+  const to = Math.min(source.length, end);
+  for (let i = from; i < to; i += 1) {
+    const code = source.charCodeAt(i);
+    if (isCjkCode(code)) cjk += 1;
+    else if (!isWhitespaceCode(code)) other += 1;
+  }
+  return { cjk, other };
+}
+
+export function tokensFromCounts(cjk: number, other: number): number {
+  return cjk === 0 && other === 0 ? 0 : Math.max(1, cjk + Math.ceil(other / 4));
+}
+
 export function estimateNovelTokens(source: string): number {
-  const text = String(source ?? '').trim();
+  const text = String(source ?? '');
   if (!text) return 0;
-  const cjk = (text.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length;
-  const compactOther = text.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, '').replace(/\s+/g, '');
-  return Math.max(1, cjk + Math.ceil(compactOther.length / 4));
+  const { cjk, other } = measureNovelTokenCounts(text);
+  return tokensFromCounts(cjk, other);
+}
+
+export function findTokenBudgetEnd(source: string, start: number, maxTokens: number): number {
+  let cjk = 0;
+  let other = 0;
+  let end = Math.min(source.length, start + 1);
+  for (let i = start; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    if (isCjkCode(code)) cjk += 1;
+    else if (!isWhitespaceCode(code)) other += 1;
+    if (tokensFromCounts(cjk, other) <= maxTokens) end = i + 1;
+    else break;
+  }
+  return end;
 }
 
 export function hashNovelText(source: string): string {
@@ -109,28 +161,34 @@ export function buildNovelSegments(
     : allChapters;
   const parts: SegmentPart[] = [];
   let current: SegmentPart | null = null;
+  let currentCjk = 0;
+  let currentOther = 0;
 
   const flush = () => {
     if (current?.text.trim()) parts.push(current);
     current = null;
+    currentCjk = 0;
+    currentOther = 0;
   };
 
   for (const chapter of ordered) {
     if (chapter.included === false) continue;
     const chapterText = chapter.content.trim();
     if (!chapterText) continue;
-    const chapterTokens = estimateNovelTokens(chapterText);
+    const chCounts = measureNovelTokenCounts(chapterText);
+    const chapterTokens = tokensFromCounts(chCounts.cjk, chCounts.other);
     if (options.mode === 'single_chapter' || chapterTokens > maxTokens) {
       flush();
       parts.push({ chapterIds: [chapter.id], titles: [chapter.title], text: chapterText });
       continue;
     }
-    const merged = current ? `${current.text}\n\n${chapterText}` : chapterText;
-    if (current && estimateNovelTokens(merged) > maxTokens) flush();
+    if (current && tokensFromCounts(currentCjk + chCounts.cjk, currentOther + chCounts.other) > maxTokens) flush();
     if (!current) current = { chapterIds: [], titles: [], text: '' };
     current.chapterIds.push(chapter.id);
     current.titles.push(chapter.title);
     current.text = current.text ? `${current.text}\n\n${chapterText}` : chapterText;
+    currentCjk += chCounts.cjk;
+    currentOther += chCounts.other;
   }
   flush();
 
@@ -172,12 +230,7 @@ function exactSlices(source: string, maxTokens: number): string[] {
   while (start < source.length) {
     while (start < source.length && /\s/.test(source[start])) start++;
     if (start >= source.length) break;
-    let low = start + 1; let high = source.length; let end = low;
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      if (estimateNovelTokens(source.slice(start, middle)) <= maxTokens) { end = middle; low = middle + 1; }
-      else high = middle - 1;
-    }
+    let end = findTokenBudgetEnd(source, start, maxTokens);
     if (end < source.length) {
       const prefix = source.slice(start, end);
       const boundary = [...prefix.matchAll(/\n\s*\n|[。！？.!?](?:\s|$)/g)].at(-1);

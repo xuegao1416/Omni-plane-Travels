@@ -41,6 +41,16 @@ describe('single creation draft owner', () => {
     expect(owner.getSnapshot().warning).toBe('');
   });
 
+  test('the chosen timeline survives a reload together with its story line start', () => {
+    const db = storage(), owner = new CreationDraftOwner(db.port);
+    owner.reset('warhammer_40k');
+    const directorRole = { definitionId: 'builtin:warhammer_40k', version: '1.0.0', mode: 'custom' as const, startStageId: 'stage_indomitus' };
+    owner.edit({ profile: { ...emptyCreationProfile(), name: 'traveller', timelineId: 'm42_dark_imperium', directorRole }, step: 4 });
+    const restored = new CreationDraftOwner(db.port);
+    expect(restored.getSnapshot().profile.timelineId).toBe('m42_dark_imperium');
+    expect(restored.getSnapshot().profile.directorRole?.startStageId).toBe('stage_indomitus');
+  });
+
   test('reset clears the complete draft in one write and invalidates every operation', () => {
     const db = storage(), owner = new CreationDraftOwner(db.port);
     owner.edit({ selectedWorld: 'old', profile: { ...emptyCreationProfile(), name: 'old' }, segments: { prologue: 'old story' }, includeAgeStages: false, step: 4 });

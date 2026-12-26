@@ -196,6 +196,158 @@ export function createHoloMaterial(options: { color: string; heightScale: number
   });
 }
 
+/**
+ * 星图底盘（太空地图）：圆形星盘上的极坐标网（同心环 + 放射经线）、淡淡的星尘、
+ * 镀金外圈与度数刻度，以及从当前位置扩散的扫描环。取代方形网格与单独的外圈环。
+ */
+export function createStarChartMaterial(options: { grid: string; gilt: string; radius: number }): ShaderMaterial {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    uniforms: {
+      time: { value: 0 }, grid: { value: new Color(options.grid) }, gilt: { value: new Color(options.gilt) },
+      radius: { value: options.radius }, origin: { value: [0, 0] },
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() { vec4 world = modelMatrix * vec4(position, 1.0); vWorld = world.xyz; gl_Position = projectionMatrix * viewMatrix * world; }`,
+    fragmentShader: /* glsl */`
+      uniform float time; uniform vec3 grid; uniform vec3 gilt; uniform float radius; uniform vec2 origin;
+      varying vec3 vWorld;
+      const float TAU = 6.2831853;
+      // Lines at integer x, px pixels wide. fw is the screen footprint of x, worked out from
+      // the derivatives of p (not of the wrapped angle), so the atan seam never shows and a
+      // spoke seen edge-on stays a hairline instead of taking the depth-direction footprint.
+      float lines(float x, float fw, float px) { float d = abs(fract(x + 0.5) - 0.5); return (1.0 - smoothstep(px * fw, (px + 1.0) * fw, d)) * (1.0 - smoothstep(0.12, 0.35, fw)); }
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      void main() {
+        vec2 p = vWorld.xz;
+        float r = length(p);
+        float k = r / radius;
+        if (k > 1.035) discard;
+        float a = atan(p.y, p.x) + TAU * 0.5;
+        float rr = max(r, 1e-3);
+        vec2 dx = dFdx(p);
+        vec2 dy = dFdy(p);
+        // Footprints of r and of the angle along each screen axis.
+        float fr = max(abs(dot(p, dx)) / rr + abs(dot(p, dy)) / rr, 1e-4);
+        float fa = max((abs(p.x * dx.y - p.y * dx.x) + abs(p.x * dy.y - p.y * dy.x)) / (rr * rr), 1e-6);
+        float fade = smoothstep(1.0, 0.8, k);
+        // Polar chart: fine rings and spokes, every third ring and every 45° spoke brighter.
+        float fineStep = radius / 12.0;
+        float majorStep = radius / 4.0;
+        float rings = lines(r / fineStep, fr / fineStep, 0.42) * 0.045 + lines(r / majorStep, fr / majorStep, 0.6) * 0.09;
+        float fineSeg = TAU / 24.0;
+        float majorSeg = TAU / 8.0;
+        float spokes = lines(a / fineSeg, fa / fineSeg, 0.42) * 0.032 * smoothstep(radius * 0.1, radius * 0.2, r)
+          + lines(a / majorSeg, fa / majorSeg, 0.6) * 0.07 * smoothstep(radius * 0.05, radius * 0.12, r);
+        // Star dust: two octaves of value noise, a faint violet-teal haze over the plate.
+        float n = vnoise(p * 0.07) * 0.65 + vnoise(p * 0.19 + 7.3) * 0.35;
+        float dust = smoothstep(0.5, 0.95, n) * 0.06 * smoothstep(1.0, 0.25, k);
+        // Auspex pulse from the current position: a crisp leading edge with a fading wake.
+        // Measured in plate radii: one ping every ~13 s, travelling 0.12 radius/s.
+        float d = length(p - origin) / radius;
+        float wake = mod(time * 0.12 - d, 1.6);
+        float sweep = smoothstep(0.0, 1.5 * fr / radius, wake) * exp(-wake * 30.0) * exp(-d * 1.2) * 0.08;
+        vec3 col = grid * ((rings + spokes + sweep) * fade);
+        col += mix(grid, vec3(0.5, 0.36, 0.86), 0.55) * dust;
+        // Gilt bezel: a double hairline and a degree scale, longer every 10°.
+        float rim = (1.0 - smoothstep(0.8 * fr, 1.8 * fr, abs(r - radius * 0.985))) * 0.32
+          + (1.0 - smoothstep(0.5 * fr, 1.5 * fr, abs(r - radius * 1.02))) * 0.16;
+        float degree = TAU / 180.0;
+        float t = a / degree;
+        float major = 1.0 - step(0.5, mod(floor(t + 0.5), 5.0));
+        float len = mix(radius * 0.012, radius * 0.03, major);
+        float band = step(radius * 0.985 - len, r) * step(r, radius * 0.985);
+        float ticks = lines(t, fa / degree, 0.5) * band * mix(0.16, 0.3, major);
+        col += gilt * (rim + ticks);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
+ * 危险虚域（太空地图）：压暗的圆形区域，边缘是缓慢流动的虚线警戒圈，
+ * 内侧一圈细斜纹警示带。预乘 alpha：rgb 为叠加的警示色，alpha 为对底图的压暗量。
+ */
+export function createHazardZoneMaterial(options: { color: string; radius: number }): ShaderMaterial {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    premultipliedAlpha: true,
+    blending: NormalBlending,
+    side: DoubleSide,
+    uniforms: { time: { value: 0 }, color: { value: new Color(options.color) }, radius: { value: options.radius } },
+    vertexShader: /* glsl */`
+      varying vec2 vLocal;
+      void main() { vLocal = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`
+      uniform float time; uniform vec3 color; uniform float radius;
+      varying vec2 vLocal;
+      void main() {
+        float r = length(vLocal);
+        float k = r / radius;
+        if (k > 1.03) discard;
+        float rr = max(r, 1e-3);
+        vec2 dx = dFdx(vLocal);
+        vec2 dy = dFdy(vLocal);
+        float fr = max(abs(dot(vLocal, dx)) / rr + abs(dot(vLocal, dy)) / rr, 1e-4);
+        float a = atan(vLocal.y, vLocal.x) / 6.2831853 + 0.5;
+        // Symmetric about the fract() wrap, so the atan seam needs no special care.
+        float dash = smoothstep(0.15, 0.25, abs(fract(a * 96.0 - time * 0.12) - 0.5));
+        float rim = (1.0 - smoothstep(0.6 * fr, 1.7 * fr, abs(r - radius))) * dash;
+        float inner = (1.0 - smoothstep(0.4 * fr, 1.4 * fr, abs(r - radius * 0.955))) * 0.4;
+        float h = (vLocal.x + vLocal.y) / (radius * 0.045);
+        float fh = fwidth(h);
+        float stripe = 1.0 - smoothstep(0.1 - fh, 0.1 + fh, abs(fract(h) - 0.5));
+        float hatch = stripe * smoothstep(0.86, 0.95, k) * (1.0 - smoothstep(0.955, 0.96, k)) * (1.0 - smoothstep(0.25, 0.5, fh)) * 0.35;
+        float glow = rim * 0.55 + inner * 0.5 + hatch;
+        float dim = 0.42 * (1.0 - smoothstep(0.93, 1.0, k));
+        gl_FragColor = vec4(color * glow, clamp(dim + glow * 0.5, 0.0, 1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** 背景星空：大小、色温与闪烁各异的圆形星点（加法混合）。 */
+export function createStarfieldMaterial(pixelRatio: number): ShaderMaterial {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    vertexColors: true,
+    fog: false,
+    uniforms: { time: { value: 0 }, pixelRatio: { value: pixelRatio } },
+    vertexShader: /* glsl */`
+      attribute float size;
+      attribute float phase;
+      uniform float time; uniform float pixelRatio;
+      varying vec3 vColor; varying float vTwinkle;
+      void main() {
+        vColor = color;
+        vTwinkle = 0.78 + 0.22 * sin(time * (0.5 + phase * 1.6) + phase * 40.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = size * pixelRatio;
+      }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vColor; varying float vTwinkle;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float glow = exp(-r * r * 7.0) + exp(-r * 3.2) * 0.12;
+        if (glow < 0.01) discard;
+        gl_FragColor = vec4(vColor * glow * vTwinkle, 1.0);
+      }`,
+  });
+}
+
 /** 柔光点贴图（星云、光晕、星点）。 */
 export function glowTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)'): CanvasTexture {
   const canvas = document.createElement('canvas');

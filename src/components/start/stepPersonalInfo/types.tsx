@@ -27,6 +27,8 @@ export interface StepPersonalInfoProps {
   showNavigation?: boolean;
   /** Whether this journey actually has a separate profession creation step. */
   hasProfessionStep?: boolean;
+  /** 仅挂载先天天赋时，保留职业文本和初始自由技能。 */
+  hasProfessionTree?: boolean;
   /** Optional content shown in the identity-and-narrative panel. */
   difficultyContent?: React.ReactNode;
 }

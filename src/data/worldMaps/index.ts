@@ -10,6 +10,8 @@ import { buildWastelandMap } from './wasteland';
 import { buildIslandMap } from './island';
 import { buildSchoolMap } from './school';
 import { buildMetropolisMap } from './metropolis';
+import { buildFanrenMap } from './fanren';
+import { buildWarhammer40kMap } from './warhammer40k';
 
 export interface BuiltinWorldMap {
   description: string;
@@ -23,4 +25,6 @@ export const BUILTIN_WORLD_MAPS: Record<string, BuiltinWorldMap> = {
   japanese_school: { description: '海边小镇上的樱丘高校：L 形主教学楼、社团活动楼、旧校舍、操场与泳池；正门坡道下去是樱坂通商店街，樱川的河川敷、山丘上的神社和樱丘湾的海边都在步行范围里。', build: buildSchoolMap },
   desire_metropolis: { description: '焰江穿城的南方大都市：南岸城中村里的出租屋、楼下便利店与宠物医院、菜市场和江边夜市，北岸金融城的写字楼、商场与湿地公园，地铁一号线钻过江底。', build: buildMetropolisMap },
   border_trade: { description: '1993 年冬的绥芬河：青云市场、边贸一条街、火车站与口岸，过了国界就是格罗迭科沃。照网页地图的样子画，街道、铁路、国界都在。', build: buildBorderTradeMap },
+  fanren_xiuxian: { description: '人灵双界独立古卷全图：人界「凡人山海全图」（7 大域 24 处地标：越国、天南、慕兰、大晋、极北、乱星海）与灵界「风元沧溟灵界图」（6 大域 14 处地标：洗灵池、天渊城、飞灵、蛮荒、圣岛、广寒界、魔渊与飞升仙台），随飞升自动切换。', build: buildFanrenMap },
+  warhammer_40k: { description: '双重银河星图：完整银河（M30–M41，6 大星域 18 处核心星系）与暗黑帝国（M42 大裂隙，5 大星域 12 处星系），随时间线或大裂隙事件自动切换。', build: buildWarhammer40kMap },
 };

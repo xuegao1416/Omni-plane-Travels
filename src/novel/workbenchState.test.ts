@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { NovelDataset } from './types';
-import { canCreateNovelWorld, mergeNovelChapterWithPrevious, renameNovelChapter, splitNovelChapter } from './workbenchState';
+import { canCreateNovelWorld, mergeNovelChapterWithPrevious, rebuildNovelDatasetSegments, renameNovelChapter, splitNovelChapter } from './workbenchState';
+import { buildNovelTaskPlan } from './taskPlan';
 
 const base: NovelDataset = {
   id: 'dataset', title: '小说', sourceType: 'txt', rawTextLength: 10,
@@ -32,5 +33,73 @@ describe('novel workbench readiness', () => {
     expect(split.map(chapter => chapter.content)).toEqual(['甲乙丙', '丁戊', '己庚']);
     expect(merged.map(chapter => chapter.content)).toEqual(['甲乙丙', '丁戊\n\n己庚']);
     expect(merged.map(chapter => chapter.index)).toEqual([0, 1]);
+  });
+
+  test('rebuilds a 10-chapter custom range on a 1,500-chapter novel quickly without mutating rawText', () => {
+    const chapterBody = '青云山上风雷涌动，弟子演练御剑之术。'.repeat(110); // ~2,000 chars
+    let cursor = 0;
+    const chapters = Array.from({ length: 1500 }, (_, index) => {
+      const title = `第${index + 1}章 试炼`;
+      const startOffset = cursor + title.length + 1;
+      const endOffset = startOffset + chapterBody.length;
+      cursor = endOffset + 2;
+      return {
+        id: `big-c-${index}`,
+        datasetId: 'big-novel',
+        index,
+        title,
+        content: chapterBody,
+        included: true,
+        startOffset,
+        endOffset,
+        wordCount: chapterBody.length,
+        contentHash: `h-${index}`,
+      };
+    });
+    const rawText = 'RAW_SENTINEL';
+    const bigDataset: NovelDataset = {
+      id: 'big-novel',
+      title: '超长测试',
+      sourceType: 'txt',
+      rawText,
+      rawTextLength: rawText.length,
+      chapters,
+      staticMaterial: {},
+      segments: [{
+        id: 'big-s-0',
+        datasetId: 'big-novel',
+        index: 0,
+        title: chapters[0].title,
+        chapterIds: [chapters[0].id],
+        sourceText: chapters[0].content,
+        sourceRanges: [{ chapterId: chapters[0].id, startOffset: 0, endOffset: chapters[0].content.length }],
+        status: 'completed',
+        summary: '已有摘要',
+        hardConstraints: [],
+        events: [],
+        evidenceRefs: [],
+      }],
+      analysisStatus: 'draft',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const start = performance.now();
+    const rebuilt = rebuildNovelDatasetSegments(bigDataset, chapters, {
+      mode: 'custom',
+      maxTokens: 6000,
+      startChapterIndex: 0,
+      endChapterIndex: 9,
+    });
+    const plan = buildNovelTaskPlan(rebuilt, { goal: 'background', inputBudget: 6000 });
+    const elapsedMs = performance.now() - start;
+
+    expect(rebuilt.rawText).toBe(rawText);
+    expect(rebuilt.chapters).toBe(chapters);
+    expect(rebuilt.segments).toHaveLength(10);
+    expect(rebuilt.segments[0].id).toBe('big-s-0');
+    expect(rebuilt.segments[0].status).toBe('completed');
+    expect(plan.batches.length).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThan(500);
   });
 });

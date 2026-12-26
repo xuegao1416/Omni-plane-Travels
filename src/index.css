@@ -19,6 +19,8 @@
 
 @import './styles/planar.css';
 @import './styles/planar-entry.css';
+@import './ui/void/void-scene.css';
+@import './ui/void/void-entry.css';
 
 @import './ui/planar/planar-base.css';
 @import './ui/planar/planar-kit.css';

@@ -20,6 +20,7 @@ export const STORAGE_KEYS = {
   HISTORY_PRESETS: 'world_travel_guide_history_presets',
   NPC_TEMPLATES: 'world_travel_guide_npc_templates',
   CUSTOM_WORLDS: 'world_travel_guide_custom_worlds',
+  WORLD_BOOK_LIBRARY: 'omni.world-books.v1',
   WORLD_DRAFTS: 'world_travel_guide_world_drafts',
   JOURNEY_CREATION_DRAFT: 'omni.journey.creation-draft.v1',
 

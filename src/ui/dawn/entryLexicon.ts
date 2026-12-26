@@ -15,7 +15,7 @@ export interface EntryLexicon {
   sectorNav: string;
   prevSector: string;
   nextSector: string;
-  sector: (page: number, roman: string) => string;
+  sector: (page: number, roman: string, builtinPageCount?: number) => string;
   log: string;
   logKicker: string;
   logAria: (count: number) => string;
@@ -41,7 +41,11 @@ const NIGHT: EntryLexicon = {
   sectorNav: '星区分页',
   prevSector: '上一星区',
   nextSector: '下一星区',
-  sector: (page, roman) => (page === 0 ? '原初星区' : `拓界星区 ${roman}`),
+  sector: (page, roman, builtinPageCount = 1) => (
+    page < builtinPageCount
+      ? (builtinPageCount > 1 ? `原初星区 ${roman}` : '原初星区')
+      : `拓界星区 ${roman}`
+  ),
   log: '航行日志',
   logKicker: 'VOYAGE LOG',
   logAria: count => `打开航行日志，已有 ${count} 段旅程`,
@@ -67,7 +71,11 @@ const DAWN: EntryLexicon = {
   sectorNav: '殿厅分页',
   prevSector: '上一殿厅',
   nextSector: '下一殿厅',
-  sector: (page, roman) => (page === 0 ? '原初正殿' : `拓界偏殿 ${roman}`),
+  sector: (page, roman, builtinPageCount = 1) => (
+    page < builtinPageCount
+      ? (builtinPageCount > 1 ? `原初正殿 ${roman}` : '原初正殿')
+      : `拓界偏殿 ${roman}`
+  ),
   log: '旅程手札',
   logKicker: 'TRAVEL JOURNAL',
   logAria: count => `打开旅程手札，已有 ${count} 段旅程`,

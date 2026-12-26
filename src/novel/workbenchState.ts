@@ -1,6 +1,27 @@
 import { v4 as uuid } from 'uuid';
 import { buildNovelSemanticSegments, hashNovelText } from './segmentation';
-import type { NovelChapter, NovelDataset } from './types';
+import type { NovelChapter, NovelDataset, NovelSegment } from './types';
+
+function groupPreviousSegments(segments: NovelSegment[]): Map<string, NovelSegment[]> {
+  const buckets = new Map<string, NovelSegment[]>();
+  for (const segment of segments) {
+    const key = segment.chapterIds.join('|');
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(segment);
+    else buckets.set(key, [segment]);
+  }
+  return buckets;
+}
+
+function findMatchingSegment(buckets: Map<string, NovelSegment[]>, segment: NovelSegment): NovelSegment | undefined {
+  const bucket = buckets.get(segment.chapterIds.join('|'));
+  if (!bucket) return undefined;
+  for (let i = bucket.length - 1; i >= 0; i -= 1) {
+    const old = bucket[i];
+    if (old.title === segment.title && old.sourceText === segment.sourceText) return old;
+  }
+  return undefined;
+}
 
 function normalizeChapters(chapters: NovelChapter[]): NovelChapter[] {
   return chapters.map((chapter, index) => ({ ...chapter, index }));
@@ -87,16 +108,33 @@ export function rebuildNovelDatasetSegments(
   if (unchanged && selected.length === previousSelected.size && selected.every(id => previousSelected.has(id))) {
     return { ...dataset, taskPreparation, updatedAt: Date.now() };
   }
+  const previousBuckets = groupPreviousSegments(dataset.segments);
+  if (unchanged) {
+    const segments = buildNovelSemanticSegments(dataset.id, dataset.chapters, options).map(segment => {
+      const old = findMatchingSegment(previousBuckets, segment);
+      if (!old) return segment;
+      return { ...old, datasetId: dataset.id, index: segment.index, inputHash: segment.inputHash, sourceRanges: segment.sourceRanges,
+        status: old.status === 'processing' ? 'pending' as const : old.status };
+    });
+    const changed = segments.length !== dataset.segments.length || segments.some((segment, index) => segment.id !== dataset.segments[index]?.id);
+    return { ...dataset, taskPreparation, segments,
+      ...(changed ? { overviewInputHash: undefined, overviewCheckpoints: undefined, analysisStatus: 'draft' as const } : {}),
+      updatedAt: Date.now() };
+  }
+  const originals = new Map(dataset.chapters.map(chapter => [chapter.id, chapter]));
   const version = hashNovelText(chapters.map(chapter => `${chapter.id}|${chapter.title}|${chapter.included !== false}|${chapter.content}`).join('\n'));
   let cursor = 0;
   const rawText = chapters.map(chapter => `${chapter.title}\n${chapter.content}`).join('\n\n');
   const normalized = chapters.map((chapter, index) => {
     const startOffset = cursor + chapter.title.length + 1;
     cursor = startOffset + chapter.content.length + 2;
+    const old = originals.get(chapter.id);
+    const contentHash = old && old.content === chapter.content && old.contentHash
+      ? old.contentHash
+      : hashNovelText(chapter.content);
     return { ...chapter, index, startOffset, endOffset: startOffset + chapter.content.length,
-      contentHash: hashNovelText(chapter.content), sourceVersion: version };
+      contentHash, sourceVersion: version };
   });
-  const originals = new Map(dataset.chapters.map(chapter => [chapter.id, chapter]));
   const replacements = new Map(normalized.map(chapter => [chapter.id, chapter]));
   const rebase = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(rebase);
@@ -115,12 +153,9 @@ export function rebuildNovelDatasetSegments(
   };
   // Recompute structural identity: older analysis runs overwrote inputHash with
   // the model fingerprint. Evidence/plot caches have their own dedicated hashes.
-  const previous = new Map(dataset.segments.map(segment => [
-    hashNovelText(`${segment.chapterIds.join('|')}\n${(segment.sourceText ?? '').trim()}`), segment,
-  ]));
   const segments = buildNovelSemanticSegments(dataset.id, normalized, options).map(segment => {
-    const old = segment.inputHash ? previous.get(segment.inputHash) : undefined;
-    if (!old || old.title !== segment.title || old.sourceText !== segment.sourceText) return segment;
+    const old = findMatchingSegment(previousBuckets, segment);
+    if (!old) return segment;
     return { ...rebase(old) as typeof old, datasetId: dataset.id, index: segment.index, inputHash: segment.inputHash, sourceRanges: segment.sourceRanges,
       status: old.status === 'processing' ? 'pending' as const : old.status };
   });

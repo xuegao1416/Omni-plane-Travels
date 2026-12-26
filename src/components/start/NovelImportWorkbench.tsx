@@ -32,6 +32,8 @@ import { exportNovelRecoveryPackage, parseNovelRecoveryPackage, restoreNovelReco
 
 interface NovelImportWorkbenchProps { onClose: () => void; onCreateWorld: (world: WorldDef) => void; worlds?: WorldDef[]; onUpdateWorld?: (world: WorldDef) => void }
 const PAGE_SIZE = 20;
+const CHAPTER_PREVIEW_LIMIT = 50_000;
+const PROGRESS_THROTTLE_MS = 150;
 const CATEGORIES: Record<string, string> = { setting: '背景', rules: '规则', npcs: '人物', factions: '势力', lore: '地点', items: '物品', culture: '文化', economy: '经济与时间', custom: '其他' };
 const STATUSES: Record<string, string> = { draft: '待分析', processing: '处理中', ready: '已完成', partial: '部分完成', failed: '失败', pending: '等待', completed: '完成', running: '运行中', paused: '已暂停', off: '关闭', preparing: '准备中', enhanced: '已增强', degraded: '已降级', evidence: '原文证据', overview: '世界归并', segments: '剧情编译' };
 const label = (status?: string) => status ? STATUSES[status] ?? status : '尚未开始';
@@ -54,6 +56,9 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
   const dialog = useDialog();
   const inputRef = useRef<HTMLInputElement>(null), dialogRef = useRef<HTMLDivElement>(null), chapterPreviewRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null), runRef = useRef<ReturnType<typeof runNovelAnalysis> | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
+  const pendingProgressRef = useRef<NovelAnalysisProgress | null>(null);
+  const lastProgressRef = useRef<NovelAnalysisProgress | undefined>(undefined);
   const memoryConfig = useMemoryStore(state => state.config), config = useNovelConfigStore(state => state.config);
   const [dataset, setDataset] = useState<NovelDataset>();
   const [title, setTitle] = useState(''), [tab, setTab] = useState(0), [message, setMessage] = useState('导入一本小说，逐段提取世界资料和剧情依据。');
@@ -61,6 +66,7 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
   const [isReading, setIsReading] = useState(false), [isAnalyzing, setIsAnalyzing] = useState(false), [isPausing, setIsPausing] = useState(false);
   const [recent, setRecent] = useState<NovelDataset[]>([]);
   const [chapterIndex, setChapterIndex] = useState(0), [chapterSearch, setChapterSearch] = useState(''), [chapterPage, setChapterPage] = useState(0);
+  const [showFullChapter, setShowFullChapter] = useState(false);
   const [segmentPage, setSegmentPage] = useState(0), [plotIndex, setPlotIndex] = useState(0), [startSegmentIndex, setStartSegmentIndex] = useState(0);
   const [failedOnly, setFailedOnly] = useState(false);
   const [mode, setMode] = useState<'auto' | 'single_chapter' | 'custom'>('auto'), [maxTokens, setMaxTokens] = useState(6000);
@@ -96,7 +102,55 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
     if (nextScope !== 'custom') { setRangeStart(0); setRangeEnd(nextScope === 'sample' ? Math.min(9, dataset.chapters.length - 1) : dataset.chapters.length - 1); }
   };
 
-  useEffect(() => { void useNovelConfigStore.getState().initialize().catch(error => setMessage(`配置读取失败：${String(error)}`)); void listNovelDatasets().then(setRecent).catch(error => setMessage(`资料列表读取失败：${String(error)}`)); return () => abortRef.current?.abort(); }, []);
+  useEffect(() => {
+    void useNovelConfigStore.getState().initialize().catch(error => setMessage(`配置读取失败：${String(error)}`));
+    void listNovelDatasets().then(setRecent).catch(error => setMessage(`资料列表读取失败：${String(error)}`));
+    return () => {
+      abortRef.current?.abort();
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+        progressTimerRef.current = null;
+      }
+      pendingProgressRef.current = null;
+    };
+  }, []);
+  const reportProgress = (value: NovelAnalysisProgress) => {
+    const prev = lastProgressRef.current;
+    const isMilestone = !prev
+      || prev.phase !== value.phase
+      || prev.completed !== value.completed
+      || prev.total !== value.total
+      || prev.segmentTitle !== value.segmentTitle
+      || prev.message !== value.message
+      || prev.embeddingStatus !== value.embeddingStatus
+      || prev.embeddedChunks !== value.embeddedChunks
+      || prev.totalChunks !== value.totalChunks
+      || prev.requestCount !== value.requestCount;
+    if (isMilestone) {
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+        progressTimerRef.current = null;
+      }
+      pendingProgressRef.current = null;
+      lastProgressRef.current = value;
+      setProgress(value);
+      setMessage(value.message);
+      if (value.embeddingStatus) setEmbeddingState(value.embeddingStatus);
+      return;
+    }
+    pendingProgressRef.current = value;
+    if (progressTimerRef.current === null) {
+      progressTimerRef.current = window.setTimeout(() => {
+        progressTimerRef.current = null;
+        const next = pendingProgressRef.current;
+        pendingProgressRef.current = null;
+        if (next) {
+          lastProgressRef.current = next;
+          setProgress(next);
+        }
+      }, PROGRESS_THROTTLE_MS);
+    }
+  };
   useEffect(() => setEmbeddingState(config.embeddingMode === 'off' ? 'off' : '未测试'), [config, memoryConfig]);
   useEffect(() => { const previous = document.activeElement as HTMLElement | null; dialogRef.current?.focus(); return () => previous?.focus(); }, []);
   const pause = async () => { setIsPausing(true); abortRef.current?.abort(); await runRef.current?.catch(() => undefined); setIsPausing(false); };
@@ -183,7 +237,11 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
         }
         if (raw.kind === 'novel-world-package' && raw.dataset && raw.world) { next = importNovelDataset(raw.dataset); await restoreDirectorDependencies({ customWorld: raw.world }, raw.directorDefinitions); world = raw.world as WorldDef; } else next = importNovelDataset(raw);
       }
-      else if (extension === 'txt') next = createNovelDatasetFromBytes(file.name.replace(/\.[^.]+$/, ''), await file.arrayBuffer(), encoding);
+      else if (extension === 'txt') {
+        const buffer = await file.arrayBuffer();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        next = createNovelDatasetFromBytes(file.name.replace(/\.[^.]+$/, ''), buffer, encoding);
+      }
       else throw new Error('请选择 TXT、EPUB 或拆解资料 JSON。');
       setSourceFile(extension === 'txt' ? file : undefined);
       if (await getNovelDataset(next.id)) { setPendingImport({ dataset: next, world }); setMessage('已有同一资料档案。默认导入为副本，也可以明确更新原资料。'); }
@@ -247,7 +305,7 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
       const runGoal = retrySegmentIds && latest.segments.some(segment => retrySegmentIds.includes(segment.id) && segment.evidenceNotes) ? 'full' : goal;
       await saveNovelDatasetHeader({ ...latest, title: title.trim() || latest.title, updatedAt: Date.now() });
       setChannels((await listNovelJobs(dataset.id)).map(job => job.configFingerprint).filter((value): value is string => Boolean(value)));
-      const run = runNovelAnalysis({ datasetId: dataset.id, config: { ...config.api, rateLimitMs: config.analysisRateLimitMs }, preset: config.analysisPreset, startSegmentIndex: runStartIndex, goal: runGoal, retrySegmentIds, embedding: makeEmbedding(), forceOverview: regenerate, reExtractEvidence, signal: controller.signal, onCheckpoint: setDataset, onProgress: value => { setProgress(value); setMessage(value.message); if (value.embeddingStatus) setEmbeddingState(value.embeddingStatus); } });
+      const run = runNovelAnalysis({ datasetId: dataset.id, config: { ...config.api, rateLimitMs: config.analysisRateLimitMs }, preset: config.analysisPreset, startSegmentIndex: runStartIndex, goal: runGoal, retrySegmentIds, embedding: makeEmbedding(), forceOverview: regenerate, reExtractEvidence, signal: controller.signal, onCheckpoint: setDataset, onProgress: reportProgress });
       runRef.current = run; const result = await run; setDataset(result.dataset); setOverviewPending(Boolean(result.job.overviewRefreshPending)); setRecent(await listNovelDatasets());
       if (result.job.embeddingStatus) setEmbeddingState(result.job.embeddingStatus);
       if (regenerate && !result.dataset.overviewError) {
@@ -258,7 +316,15 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
       setMessage(result.job.status === 'paused' ? '已暂停并保存检查点，可继续未完成部分。' : retrySegmentIds ? retryFailures ? `重试结果已保存，所选分段仍有 ${retryFailures} 段失败，请查看错误信息。` : `${Array.isArray(retrySegments) ? '批量' : '本段'}重试完成，其他分段保持原有进度。` : goal === 'background' && result.job.status === 'completed' ? '人物与世界设定已保存。可以查看资料，然后创建自由游玩世界。' : result.dataset.analysisStatus === 'ready' ? '全书拆解完成，可审查资料并创建世界。' : '已保存当前结果；尚有未处理、失败或排除内容，请查看覆盖情况。');
       if (result.job.status === 'completed' && !retrySegmentIds && !regenerate && !reExtractEvidence && tabRef.current === 1 && buildNovelWorldBookEntries(result.dataset.staticMaterial, 1).length) goTo(2);
     } catch (error) { const latest = await getNovelDataset(dataset.id).catch(() => undefined); if (latest) setDataset(latest); setOverviewPending(Boolean((await listNovelJobs(dataset.id).catch(() => [])).find(job => job.goal === goal)?.overviewRefreshPending)); setMessage(`拆解未完成：${error instanceof Error ? error.message : String(error)}`); }
-    finally { abortRef.current = null; runRef.current = null; setIsAnalyzing(false); }
+    finally {
+      if (progressTimerRef.current !== null) {
+        window.clearTimeout(progressTimerRef.current);
+        progressTimerRef.current = null;
+      }
+      pendingProgressRef.current = null;
+      lastProgressRef.current = undefined;
+      abortRef.current = null; runRef.current = null; setIsAnalyzing(false);
+    }
   };
   const createWorld = async (backgroundOnly = false) => {
     if (!dataset) return;
@@ -303,20 +369,49 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
     } catch (error) { setMessage(`冲突处理失败：${String(error)}`); }
   };
   const chapter = dataset?.chapters[chapterIndex], plot = dataset?.segments[plotIndex];
-  const linkedWorlds = dataset ? worlds.filter(world => world.novelSource?.datasetId === dataset.id) : [];
+  useEffect(() => { setShowFullChapter(false); }, [chapter?.id]);
+  const isLongChapter = Boolean(chapter && chapter.content.length > CHAPTER_PREVIEW_LIMIT && !showFullChapter);
+  const chapterPreviewText = chapter ? (isLongChapter ? chapter.content.slice(0, CHAPTER_PREVIEW_LIMIT) : chapter.content) : '';
+  const linkedWorlds = useMemo(() => dataset ? worlds.filter(world => world.novelSource?.datasetId === dataset.id) : [], [dataset, worlds]);
   const chapters = useMemo(() => (dataset?.chapters ?? []).map((chapter, index) => ({ chapter, index })).filter(({ chapter }) => !chapterSearch || `${chapter.title} ${chapter.volumeTitle ?? ''}`.includes(chapterSearch)), [dataset?.chapters, chapterSearch]);
   const generated = useMemo(() => dataset ? buildNovelWorldBookEntries(dataset.staticMaterial, 1) : [], [dataset?.staticMaterial]);
   const readingSelection = useMemo(() => dataset?.chapters.length ? describeReadingRange(dataset, readingOptions) : undefined, [dataset, readingOptions]);
-  const readingDataset = useMemo(() => dataset && readingSelection?.range ? prepareNovelReading(dataset, readingOptions) : dataset, [dataset, readingOptions, readingSelection]);
+  const readingDataset = useMemo(() => tab === 1 && dataset && readingSelection?.range ? prepareNovelReading(dataset, readingOptions) : dataset, [tab, dataset, readingOptions, readingSelection]);
   const analysisDataset = tab === 1 ? readingDataset : dataset;
   const analysisSegments = analysisDataset?.segments ?? [];
   const savedReading = useMemo(() => dataset?.chapters.length ? describeReadingRange(dataset, dataset.taskPreparation ?? { mode: 'auto', maxTokens: 6000, startChapterIndex: 0, endChapterIndex: dataset.chapters.length - 1 }) : undefined, [dataset]);
-  const archives = dataset ? [...(dataset.staticMaterial.characters ?? []), ...(dataset.staticMaterial.factions ?? []), ...(dataset.staticMaterial.locations ?? []), ...(dataset.staticMaterial.items ?? [])] : [];
-  const entries = generated.filter(entry => (category === 'all' || entry.entryType === category) && (!search || `${entry.comment} ${entry.content} ${entry.key?.join(' ')}`.includes(search)) && (!conflictsOnly || archives.some(archive => archive.conflict && entry.comment.includes(archive.name))));
-  const completed = analysisSegments.filter(segment => segment.status === 'completed' && segment.analysisVersion === NOVEL_ANALYSIS_VERSION).length;
-  const evidenceCompleted = analysisSegments.filter(segment => segment.evidenceNotes).length;
-  const failedSegments = analysisSegments.filter(segment => segment.status === 'failed' || segment.evidenceStatus === 'failed');
-  const checkpointSegments = analysisSegments.filter(segment => !failedOnly || segment.status === 'failed' || segment.evidenceStatus === 'failed');
+  const archives = useMemo(() => dataset ? [...(dataset.staticMaterial.characters ?? []), ...(dataset.staticMaterial.factions ?? []), ...(dataset.staticMaterial.locations ?? []), ...(dataset.staticMaterial.items ?? [])] : [], [dataset?.staticMaterial]);
+  const conflictArchiveNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const archive of archives) if (archive.conflict) names.add(archive.name);
+    return names;
+  }, [archives]);
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const entry of generated) {
+      if (!entry.entryType) continue;
+      counts[entry.entryType] = (counts[entry.entryType] ?? 0) + 1;
+    }
+    return counts;
+  }, [generated]);
+  const entries = useMemo(() => generated.filter(entry =>
+    (category === 'all' || entry.entryType === category)
+    && (!search || `${entry.comment} ${entry.content} ${entry.key?.join(' ')}`.includes(search))
+    && (!conflictsOnly || [...conflictArchiveNames].some(name => entry.comment.includes(name))),
+  ), [generated, category, search, conflictsOnly, conflictArchiveNames]);
+  const visibleEntries = useMemo(() => entries.slice(archivePage * PAGE_SIZE, (archivePage + 1) * PAGE_SIZE), [entries, archivePage]);
+  const visibleEntryArchives = useMemo(() => {
+    const map = new Map<number, typeof archives>();
+    for (const entry of visibleEntries) {
+      const matched = archives.filter(archive => entry.comment.includes(archive.name));
+      if (matched.length) map.set(entry.uid, matched);
+    }
+    return map;
+  }, [visibleEntries, archives]);
+  const completed = useMemo(() => analysisSegments.filter(segment => segment.status === 'completed' && segment.analysisVersion === NOVEL_ANALYSIS_VERSION).length, [analysisSegments]);
+  const evidenceCompleted = useMemo(() => analysisSegments.filter(segment => segment.evidenceNotes).length, [analysisSegments]);
+  const failedSegments = useMemo(() => analysisSegments.filter(segment => segment.status === 'failed' || segment.evidenceStatus === 'failed'), [analysisSegments]);
+  const checkpointSegments = useMemo(() => failedOnly ? failedSegments : analysisSegments, [failedOnly, failedSegments, analysisSegments]);
   const checkpointPage = Math.min(segmentPage, Math.max(0, Math.ceil(checkpointSegments.length / PAGE_SIZE) - 1));
   const conflicts = useMemo(() => dataset ? novelMaterialConflicts(dataset) : [], [dataset]);
   const plan = useMemo(() => analysisDataset?.segments.length ? buildNovelTaskPlan(analysisDataset, { goal, config: config.api, preset: config.analysisPreset, channels, forceOverview: overviewPending, retrieval: embedding?.identity ?? 'basic' }) : undefined, [analysisDataset, goal, config.api, config.analysisPreset, channels, embedding, overviewPending]);
@@ -371,7 +466,7 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
             {sourceFile && <label className="novel-import-workbench__field">TXT 编码 · 当前 {dataset.encoding ?? '未知'}<select disabled={busy} value={dataset.encoding ?? ''} onChange={e => void loadFile(sourceFile, e.target.value as NovelTextEncoding || undefined)}><option value="">自动识别</option><option value="utf-8">UTF-8</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option><option value="gb18030">GB18030 / GBK</option></select><small>切换编码重新导入新的来源，请先检查正文预览。</small></label>}
             {!!dataset.importIssues?.length && <details className="novel-import-workbench__segments" open><summary>导入报告 · {dataset.importIssues.length} 项</summary><ul>{dataset.importIssues.slice(0, 100).map((issue, index) => <li key={index}>{issue.severity === 'error' ? '无法读取：' : '请核对：'}{issue.message}{issue.chapterId && <button onClick={() => { const index = dataset.chapters.findIndex(chapter => chapter.id === issue.chapterId); if (index >= 0) setChapterIndex(index); }}>查看章节</button>}</li>)}</ul>{dataset.importIssues.length > 100 && <p>显示前 100 项，完整报告包含在资料导出中。</p>}</details>}
             {chapter ? <div className="novel-import-workbench__grid"><section className="novel-import-workbench__panel"><h3>章节目录</h3><label className="novel-import-workbench__field">搜索章节<input value={chapterSearch} onChange={e => { setChapterSearch(e.target.value); setChapterPage(0); }} placeholder="章节名称或卷名" /></label><ol className="novel-workbench-select-list">{chapters.slice(chapterPage * PAGE_SIZE, (chapterPage + 1) * PAGE_SIZE).map(({ chapter, index }) => <li key={chapter.id}><button className={chapterIndex === index ? 'is-active' : ''} onClick={() => setChapterIndex(index)}>{index + 1}. {chapter.title}<small>{chapter.included === false ? '已排除' : `${chapter.content.length} 字`}</small></button></li>)}</ol><Pager page={chapterPage} count={chapters.length} onChange={setChapterPage} /></section>
-              <section className="novel-import-workbench__panel"><h3>正文预览与边界修正</h3><label className="novel-import-workbench__field">章节标题<input key={chapter.id + chapter.title} defaultValue={chapter.title} disabled={busy} onBlur={e => { if (e.target.value.trim() && e.target.value !== chapter.title) void replaceStructure(renameNovelChapter(dataset.chapters, chapterIndex, e.target.value)); }} /></label><label className="novel-workbench-checkbox"><input type="checkbox" checked={chapter.included !== false} disabled={busy} onChange={e => void replaceStructure(dataset.chapters.map((item, index) => index === chapterIndex ? { ...item, included: e.target.checked } : item))} />参与正文分析（简介、广告等可排除）</label><textarea ref={chapterPreviewRef} className="novel-workbench-original" readOnly value={chapter.content} aria-label="章节正文预览" /><div className="novel-import-workbench__structure-actions"><button disabled={busy || !chapterIndex} onClick={() => void replaceStructure(mergeNovelChapterWithPrevious(dataset.chapters, chapterIndex))}>合并至上一章</button><button disabled={busy} onClick={() => { const next = splitNovelChapter(dataset.chapters, chapterIndex, chapterPreviewRef.current?.selectionStart ?? 0); if (next.length === dataset.chapters.length) setMessage('请先在正文中间点选拆分位置。'); else void replaceStructure(next); }}>从光标拆分</button></div></section></div> : <p>该档案没有原文，可直接审查静态资料并创建世界。</p>}
+              <section className="novel-import-workbench__panel"><h3>正文预览与边界修正</h3><label className="novel-import-workbench__field">章节标题<input key={chapter.id + chapter.title} defaultValue={chapter.title} disabled={busy} onBlur={e => { if (e.target.value.trim() && e.target.value !== chapter.title) void replaceStructure(renameNovelChapter(dataset.chapters, chapterIndex, e.target.value)); }} /></label><label className="novel-workbench-checkbox"><input type="checkbox" checked={chapter.included !== false} disabled={busy} onChange={e => void replaceStructure(dataset.chapters.map((item, index) => index === chapterIndex ? { ...item, included: e.target.checked } : item))} />参与正文分析（简介、广告等可排除）</label><textarea ref={chapterPreviewRef} className="novel-workbench-original" readOnly value={chapterPreviewText} aria-label="章节正文预览" />{isLongChapter && <p className="novel-import-workbench__hint">本章共 {chapter.content.length.toLocaleString()} 字，默认预览前 {CHAPTER_PREVIEW_LIMIT.toLocaleString()} 字以保持流畅。<button type="button" onClick={() => setShowFullChapter(true)}>展开本章全文</button></p>}<div className="novel-import-workbench__structure-actions"><button disabled={busy || !chapterIndex} onClick={() => void replaceStructure(mergeNovelChapterWithPrevious(dataset.chapters, chapterIndex))}>合并至上一章</button><button disabled={busy} onClick={() => { const next = splitNovelChapter(dataset.chapters, chapterIndex, chapterPreviewRef.current?.selectionStart ?? 0); if (next.length === dataset.chapters.length) setMessage('请先在正文中间点选拆分位置。'); else void replaceStructure(next); }}>从光标拆分</button></div></section></div> : <p>该档案没有原文，可直接审查静态资料并创建世界。</p>}
           </>}</>}
         {tab === 1 && <>
           {!!dataset?.chapters.length && <div ref={rangeRef}><NovelReadingRange chapterCount={dataset.chapters.length} scope={scope} start={rangeStart} end={rangeEnd} disabled={busy} range={readingSelection?.range} error={readingSelection?.error} onScope={chooseScope} onStart={setRangeStart} onEnd={setRangeEnd} /></div>}
@@ -389,8 +484,8 @@ export function NovelImportWorkbench({ onClose, onCreateWorld, worlds = [], onUp
         {tab === 2 && (dataset ? <><div className="novel-workbench-section-header"><h3>世界资料 · {generated.length} 条</h3><button disabled={busy} onClick={() => setMaterialDraft(JSON.stringify(dataset.staticMaterial, null, 2))}>编辑结构化资料</button></div>
           {!!conflicts.length && <section className="novel-import-workbench__panel"><h3>资料冲突 · {conflicts.length} 项</h3><p className="novel-import-workbench__hint">这些字段你手工改过，本次模型又给出了新内容；未处理前显示的仍是你的版本。</p>{conflicts.map(edit => { const incoming = dataset.materialDocument?.generated[edit.field]; return <article key={edit.field}><h4>{novelMaterialFieldLabel(edit.field)}</h4><p><strong>你的版本：</strong>{previewJson(edit.remove ? undefined : edit.value)}</p><p><strong>新生成：</strong>{previewJson(incoming)}</p><div className="novel-import-workbench__structure-actions"><button disabled={busy} onClick={() => void resolveConflict(edit.field, 'generated')}>采用新生成</button><button disabled={busy} onClick={() => void resolveConflict(edit.field, 'author')}>保留我的版本</button></div></article>; })}</section>}
           {materialDraft !== undefined && <section className="novel-import-workbench__panel"><label className="novel-import-workbench__field">世界资料 JSON<textarea className="novel-workbench-original" value={materialDraft} onChange={e => setMaterialDraft(e.target.value)} /></label><div className="novel-import-workbench__structure-actions"><button disabled={busy} onClick={() => void saveMaterial()}>校验并保存</button><button onClick={() => setMaterialDraft(undefined)}>取消修改</button></div></section>}
-          <label className="novel-import-workbench__field">搜索人物、地点或设定<input value={search} placeholder="输入名称、别名或内容" onChange={e => { setSearch(e.target.value); setArchivePage(0); }} /></label><div className="novel-workbench-category-tabs" role="group" aria-label="资料分类">{[['all', '全部'], ...Object.entries(CATEGORIES)].filter(([key]) => key === 'all' || generated.some(entry => entry.entryType === key)).map(([key, value]) => <button key={key} aria-pressed={category === key} onClick={() => { setCategory(key); setArchivePage(0); }}>{value}{key === 'all' ? ` · ${generated.length}` : ` · ${generated.filter(entry => entry.entryType === key).length}`}</button>)}</div><label className="novel-workbench-checkbox"><input type="checkbox" checked={conflictsOnly} onChange={e => { setConflictsOnly(e.target.checked); setArchivePage(0); }} />仅显示冲突档案</label>
-          {entries.slice(archivePage * PAGE_SIZE, (archivePage + 1) * PAGE_SIZE).map(entry => <article className="novel-import-workbench__panel" key={entry.uid}><div className="novel-workbench-section-header"><h3>{entry.comment}</h3><small>{CATEGORIES[entry.entryType ?? 'custom'] ?? entry.entryType} · {entry.constant ? '常驻概览' : '关键词触发'}</small></div><p className="novel-workbench-prose">{entry.content}</p><small>触发词：{entry.key?.join('、') || '无'}</small>{archives.filter(archive => entry.comment.includes(archive.name)).map(archive => <div key={archive.id ?? archive.name}>{archive.conflict && <p role="note">待核对：{archive.conflict}</p>}{archive.evidenceRefs?.map(evidenceButton)}</div>)}</article>)}{!entries.length && <p>尚无符合条件的世界资料，完成分析归并后会出现在这里。</p>}<Pager page={archivePage} count={entries.length} onChange={setArchivePage} />
+          <label className="novel-import-workbench__field">搜索人物、地点或设定<input value={search} placeholder="输入名称、别名或内容" onChange={e => { setSearch(e.target.value); setArchivePage(0); }} /></label><div className="novel-workbench-category-tabs" role="group" aria-label="资料分类">{[['all', '全部'], ...Object.entries(CATEGORIES)].filter(([key]) => key === 'all' || (categoryCounts[key] ?? 0) > 0).map(([key, value]) => <button key={key} aria-pressed={category === key} onClick={() => { setCategory(key); setArchivePage(0); }}>{value}{key === 'all' ? ` · ${generated.length}` : ` · ${categoryCounts[key] ?? 0}`}</button>)}</div><label className="novel-workbench-checkbox"><input type="checkbox" checked={conflictsOnly} onChange={e => { setConflictsOnly(e.target.checked); setArchivePage(0); }} />仅显示冲突档案</label>
+          {visibleEntries.map(entry => <article className="novel-import-workbench__panel" key={entry.uid}><div className="novel-workbench-section-header"><h3>{entry.comment}</h3><small>{CATEGORIES[entry.entryType ?? 'custom'] ?? entry.entryType} · {entry.constant ? '常驻概览' : '关键词触发'}</small></div><p className="novel-workbench-prose">{entry.content}</p><small>触发词：{entry.key?.join('、') || '无'}</small>{(visibleEntryArchives.get(entry.uid) ?? []).map(archive => <div key={archive.id ?? archive.name}>{archive.conflict && <p role="note">待核对：{archive.conflict}</p>}{archive.evidenceRefs?.map(evidenceButton)}</div>)}</article>)}{!entries.length && <p>尚无符合条件的世界资料，完成分析归并后会出现在这里。</p>}<Pager page={archivePage} count={entries.length} onChange={setArchivePage} />
           {dataset.staticCoverage && <details className="novel-import-workbench__segments"><summary>设定覆盖报告</summary>{Object.entries(dataset.staticCoverage).map(([key, status]) => <p key={key}>{({ rules: '世界规则', culture: '文化', powerSystem: '力量体系', economy: '经济', time: '时间' } as Record<string, string>)[key]}：{status === 'available' ? '已有资料' : status === 'no_evidence' ? '原文未提供依据' : '待补齐'}</p>)}</details>}</> : <p>导入小说后，在这里审查完整世界资料。</p>)}
         {tab === 3 && (dataset && plot ? <><label className="novel-import-workbench__field">选择要查看的故事段<select value={plotIndex} onChange={e => setPlotIndex(Number(e.target.value))}>{dataset.segments.map((segment, index) => <option key={segment.id} value={index}>{index + 1}. {segment.title} · {label(segment.status)}</option>)}</select></label><h3>{plot.title} · {label(plot.status)}</h3><p className="novel-import-workbench__hint">这是读出的原作剧情资料。创建原作世界时，还需要在第 4 步整理并保存开局剧情。</p>{goal === 'background' && !completed && <button disabled={busy} onClick={() => { setGoal('full'); goTo(1); }}>我也想读取原作故事 <ArrowRight size={16} /></button>}<p className="novel-workbench-prose">{plot.summary || plot.evidenceNotes?.summary || '该段尚未分析。'}</p>{plot.contextGap && <p role="alert">前段上下文存在缺口，补齐后相关剧情会重新编译。</p>}
           {(plot.status === 'failed' || plot.evidenceStatus === 'failed') && <section className="novel-import-workbench__panel"><p role="alert">本段失败：{plot.error || '尚未完成分析'}</p><button disabled={busy || !apiReady} onClick={() => void startAnalysis(false, false, plot.id)}>重试本段</button></section>}

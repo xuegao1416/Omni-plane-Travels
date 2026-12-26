@@ -2,6 +2,8 @@ import type { VariableManager } from './variableManager';
 import { createGameplayHost } from '../core/registry';
 import { formatAiCommands } from '../core/aiCommands';
 import type { WorldBookManager } from '../worldbook/index';
+import { WorldBookBudgetTracker } from '../worldbook/budget';
+import { loadWorldBookLibrary } from '../worldbook/library';
 import type { GameState } from '../schema/variables';
 import type { WorldDef } from '../data/worlds-schema';
 import type { ParsedResponse } from './responseExtractor';
@@ -11,12 +13,14 @@ import { eventBus, EVENTS } from './eventBus';
 import { buildVariableExtractionPrompt } from '../utils/prompts';
 import type { ExtractionGameplayContext } from '../utils/prompts/editor-prompts';
 import { findWorldDef } from '../data/worldLoader';
+import { EXTRACTION_VISIBLE_CHRONICLES } from '../utils/npcHelpers';
 import { apiPresetStore } from '../stores/apiPresetStore';
 import { STORAGE_KEYS } from '../config/storageKeys';
 import { buildModuleContextProjection, projectProfessionModuleConfig } from '../gameplay/moduleRuntime/contextRouter';
 import { normalizeAbilityProposal, normalizeCombatEncounterRequest, type AbilityProposal, type CombatEncounterRequest } from '../gameplay/protocols';
 import { stageAbilityProposalOnGameState } from '../gameplay/abilitySystem';
 import { detectCombatOnset } from '../gameplay/combatNarrativeBoundary';
+import { isGraphicalCombatEnabled } from '../gameplay/worldFeatures';
 import { isCombatAllyNpc } from '../gameplay/combatV2';
 import type { StatModuleSchema } from '../modules/schema';
 import { ensureNpcModuleDefaults } from '../utils/npcStats';
@@ -54,6 +58,11 @@ const COMBAT_ENCOUNTER_CONTRACT_PROMPT = `
 combatEncounterRequest 只是触发元字段，不是 GameState 更新路径；不要把伤害、生命、护甲、奖励或其他机械数字写入其中。普通的“战斗/攻击”字样、计划、传闻、训练、盟友互殴、中立行为和未实际发生的动作都不得输出。若无法证明冲突此刻正在发生，完全省略该字段。
 新物品如确有战斗用途，只可在物品数据内写入语义字段 {"战斗用途":{"类型":"heal|resource|damage|cleanse|buff","目标":"self|ally|enemy"}}；绝不写伤害、治疗量、倍率或冷却，本地配平器会生成机械数字。`;
 
+const FREE_SKILL_PROMPT = `
+
+【自由技能】
+只有正文明确写出玩家新学会了具体技能或异能，才用 set 意图写入 玩家.技能系统.技能名。value 包含 品质（普通、精良、稀有、史诗、传说之一）、描述（效果与限制）和类型。提议、练习、使用旧技能、觉醒度上升或仅知道已觉醒都不发放新技能。不要改动本地能力点或模块开关。`;
+
 const ABILITY_PROPOSAL_CONTRACT_PROMPT = `
 
 【可选 AbilityProposal 契约（仅职业/能力模块开启时可用）】
@@ -74,13 +83,6 @@ export function formatSettledChanges(state: GameState, limit = 12): string {
     const changes = log.changes.slice(0, 6).map(change => `${change.path} ${value(change.before)}→${value(change.after)}`).join('；');
     return `- ${log.label || log.transactionId}${changes ? `：${changes}` : ''}${log.changes.length > 6 ? ` 等 ${log.changes.length} 项` : ''}`;
   }).join('\n');
-}
-
-function hasEnabledCombatModule(worldDef: WorldDef | undefined, state: GameState): boolean {
-  return state.v3?.featureFlags?.combatEnabled === true
-    && worldDef?.modules?.some(module => typeof module === 'string'
-      ? module === 'combat'
-      : module.moduleId === 'combat' && module.enabled) === true;
 }
 
 function hasEnabledAbilityModule(state: GameState): boolean {
@@ -164,7 +166,7 @@ export function createVariableExtractionSnapshot(state: GameState, narrativeText
         当前行动: npc.当前行动,
         短期目标: npc.短期目标,
         长期目标: npc.长期目标,
-        人物事迹: Array.isArray(npc.人物事迹) ? npc.人物事迹.slice(-5) : [],
+        人物事迹: Array.isArray(npc.人物事迹) ? npc.人物事迹.slice(-EXTRACTION_VISIBLE_CHRONICLES) : [],
         成长状态: npc.成长状态,
       }).filter(([, value]) => value !== undefined));
       cleanedNpcs[id] = cleaned;
@@ -182,10 +184,10 @@ async function callAuxiliaryApiForEngine(
   userMessage: string,
   aiContentText: string,
   worldId: string,
+  worldDef: WorldDef | undefined,
   signal?: AbortSignal,
   repair?: { output: string; reason: string },
 ): Promise<string | null> {
-  const worldDef = findWorldDef(worldId);
   const moduleProjection = buildModuleContextProjection({
     state: gameState,
     worldDef,
@@ -199,8 +201,14 @@ async function callAuxiliaryApiForEngine(
   ));
 
   let worldBookRules = '';
-  if (worldBook) {
-    worldBookRules = extractVariableRules(worldBook.entries);
+  if (worldBook?.entries.some(e => e.enabled && e.comment.includes('[mvu_update]'))) {
+    let budget: WorldBookBudgetTracker | undefined;
+    try {
+      const { settings, worldBudgets } = loadWorldBookLibrary();
+      const local = worldBudgets[worldId] ?? worldDef?.worldBookBudget;
+      budget = new WorldBookBudgetTracker(settings, config.contextSize, local ? new Map([['world', local]]) : undefined);
+    } catch { /* 书库读取异常时使用默认上限 */ }
+    worldBookRules = extractVariableRules(worldBook.entries, budget);
   }
 
   const messages: { role: string; content: string }[] = [
@@ -208,6 +216,9 @@ async function callAuxiliaryApiForEngine(
   ];
   if (moduleProjection.summary) {
     messages.push({ role: 'user', content: `[模块概览]: ${moduleProjection.summary}` });
+  }
+  if (moduleProjection.playerContext) {
+    messages.push({ role: 'user', content: `[玩家已有状态，供核对，勿重复发放或直接改写模块面板]\n${moduleProjection.playerContext}` });
   }
   if (moduleProjection.professionDetail) {
     messages.push({ role: 'user', content: `[当前职业上下文]:\n${moduleProjection.professionDetail}` });
@@ -260,8 +271,8 @@ async function callAuxiliaryApiForEngine(
     console.warn('[变量提取] 玩法模块说明生成失败（使用旧规则）', error);
   }
   const variableUpdatePrompt = `${buildVariableExtractionPrompt(worldSystemFromDef, progressionConfig as Record<string, unknown>, gameplay)}${
-    hasEnabledCombatModule(worldDef, gameState) ? COMBAT_ENCOUNTER_CONTRACT_PROMPT : ''
-  }${hasEnabledAbilityModule(gameState) ? ABILITY_PROPOSAL_CONTRACT_PROMPT : ''}
+    isGraphicalCombatEnabled(worldDef, gameState) ? COMBAT_ENCOUNTER_CONTRACT_PROMPT : ''
+  }${hasEnabledAbilityModule(gameState) ? ABILITY_PROPOSAL_CONTRACT_PROMPT : FREE_SKILL_PROMPT}
 【玩家观察记录】
 在 intents 同层可输出 playerObservations:[{npcId,path,value,quote,mode:"disclosed",introduces:false}]。
 公开字段（姓名、种族、性别、人物分类、外貌、表性格、当前穿着、当前位置、当前状态、当前行动、关系数据）由系统按本轮正文自动同步，不必输出。
@@ -296,6 +307,7 @@ export async function runVariableExtraction(params: {
   onUpdate?: () => void;
 }): Promise<void> {
   const { varMgr, parsed, round, userText, mainApiConfig, worldBook, worldId, delayMs, maxRetries, signal } = params;
+  const world = varMgr.getBoundWorld() ?? findWorldDef(worldId);
   const assertCurrent = () => {
     signal?.throwIfAborted();
     if (params.isCurrent && !params.isCurrent()) throw new DOMException('变量提取对应的回合已失效', 'AbortError');
@@ -343,6 +355,7 @@ export async function runVariableExtraction(params: {
         userText,
         parsed.content,
         worldId,
+        world,
         signal,
         repair,
       );
@@ -365,24 +378,21 @@ export async function runVariableExtraction(params: {
         }
 
         const parsedUpdate = (() => { try { return JSON.parse(jsonContent) as unknown; } catch { return undefined; } })();
+        const current = varMgr.getState();
         const narrativeResolved = hasResolvedCombatOutcome(parsed.content);
-        const structuredEncounter = narrativeResolved ? undefined : extractStructuredCombatEncounterRequest(parsedUpdate);
-        const localEncounter = structuredEncounter ? undefined : (
-          hasEnabledCombatModule(findWorldDef(worldId), varMgr.getState())
-            ? inferImmediateCombatEncounterRequest(userText, parsed.content, varMgr.getState(), round)
-            : undefined
-        );
-        const encounter = structuredEncounter ?? localEncounter;
-        const abilityProposals = extractStructuredAbilityProposals(parsedUpdate);
+        const encounter = !narrativeResolved && isGraphicalCombatEnabled(world, current)
+          ? extractStructuredCombatEncounterRequest(parsedUpdate)
+            ?? inferImmediateCombatEncounterRequest(userText, parsed.content, current, round)
+          : undefined;
+        const abilityProposals = hasEnabledAbilityModule(current) ? extractStructuredAbilityProposals(parsedUpdate) : [];
         const observations = extractPlayerObservations(parsedUpdate);
         const gameplayUpdate = stripCombatEncounterMetadata(parsedUpdate);
         const gameplayJson = gameplayUpdate === undefined ? jsonContent : JSON.stringify(gameplayUpdate);
         assertCurrent();
         const applied = varMgr.applyAiUpdateVariable(gameplayJson);
         if (applied) {
-          const activeWorld = findWorldDef(worldId);
-          const statModule = activeWorld?.modules?.find(module => module.moduleId === 'stat' && module.enabled);
-          const progressionModule = activeWorld?.modules?.find(module => module.moduleId === 'progression' && module.enabled);
+          const statModule = world?.modules?.find(module => module.moduleId === 'stat' && module.enabled);
+          const progressionModule = world?.modules?.find(module => module.moduleId === 'progression' && module.enabled);
           const statConfig = (statModule?.moduleConfig) as StatModuleSchema | undefined;
           const progressionConfig = (progressionModule?.moduleConfig) as Record<string, unknown> | undefined;
           if (statConfig || progressionModule) {
@@ -443,7 +453,7 @@ export async function runVariableExtraction(params: {
     : new Error('变量提取全部重试失败');
   // 战斗触发不应被变量 API 的空回或格式错误一起吞掉。这里仍只采用
   // 保守的本地即时冲突判定，变量阶段本身继续如实报告失败。
-  if (hasEnabledCombatModule(findWorldDef(worldId), varMgr.getState())) {
+  if (isGraphicalCombatEnabled(world, varMgr.getState())) {
     const fallbackEncounter = inferImmediateCombatEncounterRequest(userText, parsed.content, varMgr.getState(), round);
     if (fallbackEncounter) publishEncounter(fallbackEncounter);
   }
@@ -498,7 +508,7 @@ export function inferImmediateCombatEncounterRequest(
   const combined = `${user}\n${narrative}`;
   if (!combined.trim()) return undefined;
 
-  const speculativeOnly = /(听说|传闻|据说|可能|也许|计划|打算|准备在|明天|改日|将会|若是|如果|如何应对|练习|训练|演练|模拟)/.test(combined);
+  const speculativeOnly = /可能|也许/.test(combined);
   const resolved = hasResolvedCombatOutcome(narrative) || /并未发生|没有发生/.test(combined);
   const { activePursuit, activeAssault, playerAssault, resolvedExchange } = detectCombatOnset(user, narrative);
   const hasImmediateConflict = activePursuit || activeAssault || playerAssault || (options.allowResolved === true && resolvedExchange);

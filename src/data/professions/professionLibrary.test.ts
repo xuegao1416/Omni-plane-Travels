@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { GameState } from '../../schema/variables';
+import { createDefaultGameState, type GameState } from '../../schema/variables';
 import {
   BUILTIN_PROFESSION_PACKS,
   exportProfessionPack,
@@ -9,8 +9,22 @@ import {
   normalizeProfessionPack,
 } from './professionLibrary';
 import { fallbackProfessionEmblem } from './professionVisuals';
+import { describeCombatActionFormula } from '../../gameplay/combatMath';
 
 describe('independent profession package boundary', () => {
+  test('烟幕保留旧包属性配置，面板只显示目盲效果和消耗', () => {
+    const pack = BUILTIN_PROFESSION_PACKS.find(item => item.manifest.id === 'fantasy-core')!;
+    const smoke = pack.professions.flatMap(job => job.abilities).find(ability => ability.id === 'smoke_screen')!;
+    const action = smoke.activation!.combatAction!;
+    const state = createDefaultGameState();
+    state.玩家.生存状态.dim3 = 90;
+    expect(action.damage).toBe(0);
+    expect(action.scaling?.length).toBeGreaterThan(0);
+    const description = describeCombatActionFormula(action, undefined, state);
+    expect(description).toContain('目盲');
+    expect(description).not.toContain('伤害');
+  });
+
   test('keeps built-in profession ids on their matching emblem keys', () => {
     expect(fallbackProfessionEmblem('warrior')).toBe('warrior');
     expect(fallbackProfessionEmblem('qimen')).toBe('qimen');

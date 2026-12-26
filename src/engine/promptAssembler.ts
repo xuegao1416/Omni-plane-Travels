@@ -4,6 +4,40 @@
 import type { PresetPack, PresetPromptEntry } from '../data/builtinPresets';
 import { getEnabledPrompts, filterTriggeredPrompts } from '../data/builtinPresets';
 import type { MacroEngine } from './macroEngine';
+import type { ScanInjectionResult, WorldBookInjection } from '../worldbook';
+import type { WorldBookTurnRecord } from '../worldbook/worldInfoEngine';
+import { worldBookAnchor } from '../worldbook/positions';
+import { estimateWorldBookTokens, WorldBookBudgetTracker } from '../worldbook/budget';
+import type { Message } from '../api/types';
+
+export type WorldBookScan = (resolve: (text: string) => string, visibleSnapshot: string) => ScanInjectionResult;
+
+interface DepthEntry {
+  depth: number;
+  content: string;
+  role?: Message['role'];
+  label?: string;
+}
+
+/** 兼容直接传入已分区字符串的旧调用。这里没有条目元数据，只能以区块为单位控制预算。 */
+function resolveLegacyBook(
+  book: WorldBookInjection | undefined,
+  before: string | undefined,
+  resolve: (text: string) => string,
+): WorldBookInjection | undefined {
+  if (!book && !before) return undefined;
+  const budget = new WorldBookBudgetTracker({});
+  function take(text?: string, depth = false) {
+    if (!text) return '';
+    const content = resolve(text);
+    return budget.admit('world', estimateWorldBookTokens(content, depth)) ? content : '';
+  }
+  return {
+    beforeChar: take(book?.beforeChar ?? before), afterChar: take(book?.afterChar),
+    emTop: take(book?.emTop), emBottom: take(book?.emBottom), anTop: take(book?.anTop), anBottom: take(book?.anBottom),
+    atDepthEntries: (book?.atDepthEntries ?? []).map(e => ({ ...e, content: take(e.content, true) })).filter(e => e.content),
+  };
+}
 
 /**
  * 估算文本的 token 数量（中英文混合，~2.5 字符 ≈ 1 token）
@@ -41,8 +75,9 @@ function trimToTokenBudget(text: string, tokenBudget: number): string {
 export interface AssemblerContext {
   /** 变量快照（序列化的 GameState） */
   varSnapshot: string;
-  /** 世界书注入内容 */
-  wbInjection: string;
+  /** 旧调用的角色前文本。 */
+  wbInjection?: string;
+  worldBook?: WorldBookInjection | WorldBookScan;
   /** 玩家档案区块 */
   playerProfileBlock: string;
   /** 角色认知防火墙标题 */
@@ -63,8 +98,6 @@ export interface AssemblerContext {
   settledFacts?: string;
   /** 玩家决策记录（选择卡路径 C 的 aiNote，喂给下一轮 AI 叙事） */
   playerDecisionContext?: string;
-  /** 世界书 atDepth 条目（需要插入到聊天历史中的指定深度） */
-  atDepthEntries?: Array<{ depth: number; content: string }>;
   /** 玩家角色名（供 {{user}} 宏解析；双人成行等第三方预设使用） */
   userPersonaName?: string;
 }
@@ -77,9 +110,9 @@ export interface AssembleResult {
    *  供调用方作为 trailing assistant message 追加，以原样保留原始 assistant 起笔语义。
    *  现有 4 个内置预设无 assistant 条目，此字段为 undefined，行为不变。 */
   assistantPrefill?: string;
-  /** 预设自带的深度注入条目（injection_position=1，如双人成行的 🔒丨文风 depth=2）。
-   *  供调用方合并进 atDepthEntries，注入到聊天历史指定深度。现有 4 预设无此类条目。 */
-  depthEntries: Array<{ depth: number; content: string; label?: string }>;
+  /** 先世界书、后预设，全部相对同一份聊天记录定位。 */
+  depthEntries: DepthEntry[];
+  worldBookRecord?: WorldBookTurnRecord;
   /** Optional Tavern-script replacement assembled from a preset's tool-channel entries. */
   toolChannel?: {
     toolNamePrefix: string;
@@ -96,8 +129,8 @@ export interface AssembleResult {
  * 从结构化预设包组装完整的系统提示
  *
  * 组装顺序：
- * 1. 世界书注入 (wbInjection)
- * 2. 玩家档案 (playerProfileBlock)
+ * 1. 角色前世界书、玩家档案、角色后世界书
+ * 2. 示例对话前后条目（预设有对应区块时跟随预设）
  * 3. 角色认知防火墙 (firewall)
  * 4. 编译后的记忆上下文 (compiledMemoryContext)
  * 5. 剧情导演指导 (directorBrief) — 未来意图，不是已发生事实
@@ -180,7 +213,9 @@ export function assembleSystemPrompt(
   // 3. 解析每个条目的宏并拼接
   // 对 varSnapshot 做 token budget 裁剪，防止系统提示过大撑爆上下文
   const bodyParts: string[] = [];
-  const depthEntries: Array<{ depth: number; content: string; label?: string }> = [];
+  const depthEntries: DepthEntry[] = [];
+  let examplesIndex = -1;
+  let noteIndex = -1;
   let assistantPrefill: string | undefined;
 
   triggered.forEach((entry, i) => {
@@ -208,21 +243,36 @@ export function assembleSystemPrompt(
       return;
     }
 
+    const marker = worldBookAnchor(entry.identifier);
+    if (marker === 'examples') examplesIndex = bodyParts.length;
+    if (marker === 'note') noteIndex = bodyParts.length;
     bodyParts.push(content);
   });
 
+  // 先绑定预设宏，按实际展开的正文计费。已计算的宏（包括随机宏）不再执行第二遍。
+  const resolve = (text: string) => ctx.macroEngine.resolveIsolated(text);
+  const snapshotVisible = [...triggered, ...(channelActive ? channelEntries : [])]
+    .some(entry => entry && /\{\{VAR_SNAPSHOT\}\}/i.test(entry.content));
+  const scan = typeof ctx.worldBook === 'function' ? ctx.worldBook(resolve, snapshotVisible ? trimmedVarSnapshot : '') : undefined;
+  const book = typeof ctx.worldBook === 'function' ? scan : resolveLegacyBook(ctx.worldBook, ctx.wbInjection, resolve);
+  const surround = (content: string, before?: string, after?: string) =>
+    [before, content, after].filter(Boolean).join('\n\n');
+  if (book) {
+    if (examplesIndex >= 0) bodyParts[examplesIndex] = surround(bodyParts[examplesIndex], book.emTop, book.emBottom);
+    if (noteIndex >= 0) bodyParts[noteIndex] = surround(bodyParts[noteIndex], book.anTop, book.anBottom);
+    depthEntries.unshift(...book.atDepthEntries);
+  }
   const presetBody = bodyParts.join('\n\n');
 
   // 4. 组装最终系统提示（前置部分 + 预设主体）
   const parts: string[] = [];
 
-  if (ctx.wbInjection) {
-    // 世界书注入内容同样走宏引擎（{{user}} 等宏在第三方世界书中常见）
-    parts.push(ctx.macroEngine.resolve(ctx.wbInjection));
-  }
-
-  if (ctx.playerProfileBlock) {
-    parts.push(ctx.playerProfileBlock);
+  if (book?.beforeChar) parts.push(book.beforeChar);
+  if (ctx.playerProfileBlock) parts.push(ctx.playerProfileBlock);
+  if (book?.afterChar) parts.push(book.afterChar);
+  if (book && examplesIndex < 0) {
+    const examples = surround('', book.emTop, book.emBottom);
+    if (examples) parts.push(examples);
   }
 
   if (ctx.firewallTitle && ctx.firewallContent) {
@@ -235,9 +285,9 @@ export function assembleSystemPrompt(
   }
 
   // 注入剧情导演指导。指导不是事实，放在记忆之后、玩家决策之前。
-  if (ctx.directorBrief) {
-    parts.push(ctx.directorBrief);
-  }
+  const note = book && noteIndex < 0
+    ? surround(ctx.directorBrief ?? '', book.anTop, book.anBottom) : ctx.directorBrief;
+  if (note) parts.push(note);
 
   // 已结算事实紧跟导演指导（原先拼在导演指导末尾，位置与文本不变）。
   if (ctx.settledFacts) {
@@ -255,6 +305,7 @@ export function assembleSystemPrompt(
     systemPrompt: parts.join('\n\n'),
     assistantPrefill,
     depthEntries,
+    ...(scan ? { worldBookRecord: scan.record } : {}),
     ...(toolChannel ? { toolChannel } : {}),
   };
 }
@@ -271,23 +322,21 @@ export function assembleSystemPrompt(
  */
 export function injectAtDepthEntries<T extends { role: string; content: string }>(
   chatHistory: T[],
-  atDepthEntries: Array<{ depth: number; content: string; label?: string }>,
-): T[] {
-  if (!atDepthEntries || atDepthEntries.length === 0) return chatHistory;
-
-  const result = [...chatHistory];
-  // 按 depth 从大到小排序（深的先插，避免影响浅的插入位置）
+  atDepthEntries: DepthEntry[],
+): Array<T | Message> {
+  if (!atDepthEntries?.length) return chatHistory;
+  // 只按原始消息定位。同一深度保留发送顺序，超过历史的多个深度都落在开头。
+  const result: Array<T | Message> = [];
   const sorted = [...atDepthEntries].sort((a, b) => b.depth - a.depth);
-
+  let cursor = 0;
   for (const entry of sorted) {
-    // depth 表示"在倒数第 N 条之前插入"
-    const insertPos = Math.max(0, result.length - entry.depth);
-    const depthMsg = {
-      role: 'user' as const,
-      content: `[${entry.label ?? '世界书补充'} - depth:${entry.depth}]\n${entry.content}`,
-    } as T;
-    result.splice(insertPos, 0, depthMsg);
+    const depth = Number.isFinite(entry.depth) ? Math.max(0, Math.trunc(entry.depth)) : 4;
+    const position = Math.max(0, chatHistory.length - depth);
+    while (cursor < position) result.push(chatHistory[cursor++]);
+    result.push({
+      role: entry.role ?? 'user',
+      content: entry.label ? `[${entry.label} - depth:${depth}]\n${entry.content}` : entry.content,
+    });
   }
-
-  return result;
+  return result.concat(chatHistory.slice(cursor));
 }

@@ -1,12 +1,17 @@
-import { Lock,Plus,Save,Upload,Download,AlertCircle,X,Pencil } from 'lucide-react';
-import type { EditEntry } from './types';
+import { Download, Plus, Save, Upload, X } from 'lucide-react';
+import type { AttachedBook } from '../../../../worldbook/library';
 import s from './styles.module.css';
 
+const tabs = { entries: '条目', settings: '扫描设置', library: '附加书', report: '命中记录' };
+export type EditorTab = keyof typeof tabs;
+
 interface ToolbarProps {
-  worldId: string;
-  entries: EditEntry[];
-  importMsg: string;
-  saveMsg: { type: 'success' | 'error'; text: string } | null;
+  tab: EditorTab;
+  onTab: (tab: EditorTab) => void;
+  books: AttachedBook[];
+  selected: string;
+  onSelect: (id: string) => void;
+  dirty: boolean;
   onClose: () => void;
   onImport: () => void;
   onExport: () => void;
@@ -14,91 +19,30 @@ interface ToolbarProps {
   onSave: () => void;
 }
 
-export function Toolbar({
-  worldId, entries, importMsg, saveMsg,
-  onClose, onImport, onExport, onAdd, onSave,
-}: ToolbarProps) {
-  const globalCount = entries.filter(e => e.constant).length;
-  const triggerCount = entries.filter(e => !e.constant).length;
-
+export function Toolbar({ tab, onTab, books, selected, onSelect, dirty, onClose, onImport, onExport, onAdd, onSave }: ToolbarProps) {
   return (
     <>
-      {/* 头部 */}
       <div className={s.header}>
-        <h2 className={s.title}>
-          编辑世界书
-        </h2>
-        <span className={s.meta}>
-          {worldId} · {entries.length} 条
-        </span>
-        <div style={{ flex: 1 }} />
-        <button onClick={onClose} className="btn-ghost btn-icon-sm" title="关闭">
-          <X size={20} />
-        </button>
+        <h2 className={s.title} id="wbe-title">编辑世界书{dirty && ' *'}</h2>
+        <button className="wbe-btn wbe-btn-primary" onClick={onSave} title="保存条目和扫描设置"><Save size={15} />保存</button>
+        <button onClick={onClose} className={s.close} aria-label="关闭世界书编辑器"><X size={20} /></button>
       </div>
-
-      {/* 提示信息 */}
-      <div className={s.infoBar}>
-        <span
-          className={s.badge}
-          style={{ background: 'color-mix(in srgb, var(--warning) 12%, transparent)', color: 'var(--warning)' }}
-        >
-          <Lock size={12} /> 全局 {globalCount}（只读）
-        </span>
-        <span
-          className={s.badge}
-          style={{ background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }}
-        >
-          <Pencil size={12} /> 触发 {triggerCount}（可编辑）
-        </span>
-        <span className={s.infoHint}>
-          保存后立即生效于当前游戏
-        </span>
-      </div>
-
-      {/* 工具栏按钮 */}
-      <div className={s.toolbar}>
-        <button className="wbe-btn wbe-btn-outline" onClick={onImport} title="导入条目JSON">
-          <Upload size={14} /> 导入
-        </button>
-        <button className="wbe-btn wbe-btn-outline" onClick={onExport} title="导出条目JSON">
-          <Download size={14} /> 导出
-        </button>
-        <button className="wbe-btn wbe-btn-ghost" onClick={onAdd} title="新增触发式条目">
-          <Plus size={14} /> 新增
-        </button>
-        <button className="wbe-btn wbe-btn-primary" onClick={onSave} title="保存并应用到当前游戏">
-          <Save size={14} /> 保存
-        </button>
-      </div>
-
-      {/* 导入提示 */}
-      {importMsg && (
-        <div
-          className={s.importMsg}
-          style={{
-            background: importMsg.startsWith('导入完成')
-              ? 'color-mix(in srgb, var(--success) 8%, transparent)'
-              : 'color-mix(in srgb, var(--warning) 8%, transparent)',
-            color: importMsg.startsWith('导入完成') ? 'var(--success)' : 'var(--warning)',
-          }}
-        >
-          <AlertCircle size={14} /> {importMsg}
-        </div>
-      )}
-
-      {/* 保存提示 */}
-      {saveMsg && (
-        <div
-          className={s.importMsg}
-          style={{
-            background: saveMsg.type === 'success'
-              ? 'color-mix(in srgb, var(--success) 8%, transparent)'
-              : 'color-mix(in srgb, var(--danger) 8%, transparent)',
-            color: saveMsg.type === 'success' ? 'var(--success)' : 'var(--danger)',
-          }}
-        >
-          <AlertCircle size={14} /> {saveMsg.text}
+      <nav className={s.tabs} aria-label="世界书编辑">
+        {(Object.keys(tabs) as EditorTab[]).map(key => (
+          <button key={key} aria-pressed={tab === key} onClick={() => onTab(key)}>{tabs[key]}</button>
+        ))}
+      </nav>
+      {tab === 'entries' && (
+        <div className={s.toolbar}>
+          {!!books.length && (
+            <select className="wbe-input" value={selected} aria-label="当前编辑的世界书" onChange={e => onSelect(e.target.value)}>
+              <option value="world">当前世界</option>
+              {books.map(book => <option key={book.id} value={book.id}>{book.name}</option>)}
+            </select>
+          )}
+          <button className="wbe-btn" onClick={onImport} title="将 JSON 条目合并到所选书"><Upload size={14} />导入</button>
+          <button className="wbe-btn" onClick={onExport} title="导出所选书的条目"><Download size={14} />导出</button>
+          <button className="wbe-btn" onClick={onAdd}><Plus size={14} />新增</button>
         </div>
       )}
     </>
